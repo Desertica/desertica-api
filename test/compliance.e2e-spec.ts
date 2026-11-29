@@ -179,6 +179,10 @@ describe('Cumplimiento (e2e)', () => {
         .get('/api/public/legal-documents/TERMS')
         .query({ locale })
         .expect(404);
+      await http()
+        .get('/api/public/legal-documents/TERMS/pdf')
+        .query({ locale })
+        .expect(404);
 
       const published = await http()
         .post('/api/legal-documents')

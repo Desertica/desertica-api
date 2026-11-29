@@ -610,6 +610,35 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LegalDocumentWithText' }
+  /public/legal-documents/{kind}/pdf:
+    get:
+      operationId: getPublicLegalDocumentPdf
+      tags: [Public]
+      summary: Versión vigente de un documento legal en PDF (LaTeX)
+      description: |
+        La misma versión que `getPublicLegalDocument`, compuesta con LaTeX (Tectonic) con la plantilla de Desértica:
+        A4 vertical, Charter, logo, razón social, RUC, "Vigente desde" e índice; nunca el número de versión. Se
+        compone una vez por versión y se guarda en memoria. 404 si no hay versión publicada en ese idioma; 503 si el
+        motor falla (la web muestra entonces el texto).
+      security: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string, enum: [TERMS, PRIVACY, CANCELLATION, COOKIES, CONDUCT] }
+        - name: locale
+          in: query
+          required: true
+          schema: { type: string, example: es }
+      responses:
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+        '200':
+          description: El PDF (`inline`), con `ETag` y `Cache-Control` de 5 minutos
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
   /public/legal-documents/current:
     get:
       operationId: getCurrentLegalDocuments

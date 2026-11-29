@@ -8,10 +8,12 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { rateLimit } from '../../common/throttle';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { IntIdPipe, UuidPipe } from '../../common/pipes/id-pipes';
 import { LegalDocumentKind } from '../../generated/prisma/enums';
 import type { AuthUser } from '../auth/auth.types';
@@ -29,6 +31,7 @@ import {
   SignWaiverDto,
   WaiverQuery,
 } from './dto/compliance.dto';
+import { LegalPdfService } from './legal-pdf/legal-pdf.service';
 import { LegalService } from './legal.service';
 import { PublicComplianceService } from './public-compliance.service';
 import { WaiversService } from './waivers.service';
@@ -115,6 +118,7 @@ export class PublicComplianceController {
     private readonly complaints: ComplaintsService,
     private readonly misc: PublicComplianceService,
     private readonly legal: LegalService,
+    private readonly legalPdf: LegalPdfService,
   ) {}
 
   @Get('waivers/:token')
@@ -181,5 +185,27 @@ export class PublicComplianceController {
     @Query() q: LocaleQuery,
   ) {
     return this.legal.currentWithText(kind, q.locale);
+  }
+
+  /** The same version as a PDF typeset with LaTeX; the web shows it in a viewer and offers it for download. */
+  @Get('legal-documents/:kind/pdf')
+  @Throttle(rateLimit(30, 60_000))
+  async publicLegalPdf(
+    @Param(
+      'kind',
+      new ParseEnumPipe(PUBLIC_LEGAL_KINDS, { errorHttpStatusCode: 404 }),
+    )
+    kind: LegalDocumentKind,
+    @Query() q: LocaleQuery,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const pdf = await this.legalPdf.pdf(kind, q.locale);
+    // Las cabeceras van aquí y no como decorador: un error (404, 503) debe seguir siendo JSON.
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${pdf.filename}"`);
+    // Corta: al publicar una versión nueva el mismo enlace debe dar el PDF nuevo pronto.
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('ETag', pdf.etag);
+    return new StreamableFile(pdf.data);
   }
 }

@@ -228,6 +228,10 @@ export const envSchema = Joi.object({
     .default('3.7500'),
   /** Base pública del API: arma los enlaces de descarga del comprobante para el cliente. */
   PUBLIC_API_URL: Joi.string().uri().default('http://localhost:3000/api'),
+  /** Motor LaTeX de los PDF legales: `tectonic` (la imagen, sin red) o `xelatex` (TeX Live local). */
+  LEGAL_PDF_ENGINE: Joi.string()
+    .valid('tectonic', 'xelatex')
+    .default('tectonic'),
   /** Cada cuántos segundos corre el procesador de comprobantes (0 = apagado). */
   DOCUMENT_WORKER_SECONDS: Joi.number().integer().min(0).default(15),
 });
@@ -296,4 +300,5 @@ export interface EnvVars {
   EXCHANGE_RATE_FALLBACK: string;
   PUBLIC_API_URL: string;
   DOCUMENT_WORKER_SECONDS: number;
+  LEGAL_PDF_ENGINE: 'tectonic' | 'xelatex';
 }

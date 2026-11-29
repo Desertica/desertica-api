@@ -5,6 +5,7 @@ import {
   PublicComplianceController,
   StaffComplianceController,
 } from './compliance.controllers';
+import { LegalPdfService } from './legal-pdf/legal-pdf.service';
 import { LegalService } from './legal.service';
 import { PublicComplianceService } from './public-compliance.service';
 import { WaiversService } from './waivers.service';
@@ -20,6 +21,7 @@ import { WaiversService } from './waivers.service';
     ComplaintsService,
     WaiversService,
     LegalService,
+    LegalPdfService,
     PublicComplianceService,
   ],
   exports: [LegalService],
