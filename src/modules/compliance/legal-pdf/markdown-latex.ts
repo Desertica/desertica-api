@@ -28,17 +28,21 @@ export function escapeLatex(text: string): string {
     .replace(/[\\{}$&#%_^~<>|"]/g, (c) => ESCAPES[c]);
 }
 
-/** Inline Markdown: `**bold**`, `*italic*`/`_italic_`, `[text](url)`; everything else is escaped text. */
+/**
+ * Inline Markdown: `` `code` ``, `**bold**`, `*italic*`/`_italic_` (not inside words, like GFM: `_ga_x` stays as is),
+ * `[text](url)`; everything else is escaped text.
+ */
 export function inlineLatex(text: string): string {
   const out: string[] = [];
   const pattern =
-    /\*\*(.+?)\*\*|__(.+?)__|\*(.+?)\*|_(.+?)_|\[([^\]]+)\]\(([^)\s]+)\)/g;
+    /`([^`]+)`|\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)|\*(.+?)\*|(?<!\w)_(.+?)_(?!\w)|\[([^\]]+)\]\(([^)\s]+)\)/g;
   let last = 0;
   for (const m of text.matchAll(pattern)) {
     out.push(escapeLatex(text.slice(last, m.index)));
-    if (m[1] ?? m[2]) out.push(`\\textbf{${inlineLatex(m[1] ?? m[2])}}`);
-    else if (m[3] ?? m[4]) out.push(`\\emph{${inlineLatex(m[3] ?? m[4])}}`);
-    else out.push(`\\href{${escapeUrl(m[6])}}{${inlineLatex(m[5])}}`);
+    if (m[1] !== undefined) out.push(`\\texttt{${escapeLatex(m[1])}}`);
+    else if (m[2] ?? m[3]) out.push(`\\textbf{${inlineLatex(m[2] ?? m[3])}}`);
+    else if (m[4] ?? m[5]) out.push(`\\emph{${inlineLatex(m[4] ?? m[5])}}`);
+    else out.push(`\\href{${escapeUrl(m[7])}}{${inlineLatex(m[6])}}`);
     last = m.index + m[0].length;
   }
   out.push(escapeLatex(text.slice(last)));

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { LEGAL_ASSETS_DIR } from './legal-pdf.service';
 import { legalLatex } from './legal-template';
 
-const SAMPLE = `Intro with **bold**, *italics*, a [link](https://desertica.pe) and "quotes".
+const SAMPLE = `Intro with **bold**, *italics*, \`code_name\`, a [link](https://desertica.pe) and "quotes".
 
 ## 1. Section
 - One

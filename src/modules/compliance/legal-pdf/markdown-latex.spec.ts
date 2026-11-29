@@ -20,6 +20,15 @@ describe('markdownToLatex', () => {
     expect(inlineLatex('[x](javascript:alert(1))')).toContain('\\href{}{x}');
   });
 
+  it('sets code in monospace as is and leaves underscores inside words alone', () => {
+    expect(inlineLatex('`_cf_bm` and `desertica-consent`')).toBe(
+      '\\texttt{\\_cf\\_bm} and \\texttt{desertica-consent}',
+    );
+    expect(inlineLatex('snake_case_name and _italic_')).toBe(
+      'snake\\_case\\_name and \\emph{italic}',
+    );
+  });
+
   it('numbers ## as sections without the number the text carries, and converts lists and tables', () => {
     const tex = markdownToLatex(
       'Intro.\n\n## 3. Prices\n- One\n- Two\n\n1. First\n2. Second\n\n| When | What |\n|---|---|\n| **Now** | A & B |\n',
