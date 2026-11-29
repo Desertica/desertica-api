@@ -11,6 +11,7 @@ npm ci && cp .env.example .env     # una vez
 bash scripts/cloud-start.sh        # sesiones cloud: levanta Postgres, migra y arranca el API
 npm run db:up                      # local con Docker
 npx prisma migrate dev             # tras cambiar prisma/schema.prisma
+npx tsx prisma/seed-local.ts       # datos de ejemplo del entorno local completo (../dev.sh lo corre solo)
 npm run start:dev                  # http://localhost:3000/api, Swagger en /docs
 npm run lint && npm test && npm run test:e2e && npm run build
 npm run openapi:lint               # valida openapi/openapi.yaml y openapi/billing.yaml
