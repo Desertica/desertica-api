@@ -69,6 +69,35 @@ async function cmsTours(): Promise<CmsTour[]> {
   return body.data.filter((t) => t.slug);
 }
 
+/** Precio "desde" (adulto, compartido) de cada tour en otro API, p. ej. staging. Sin PRICES_FROM_API no hace nada. */
+async function remotePrices(): Promise<
+  Map<string, Partial<Record<'USD' | 'PEN', number>>>
+> {
+  const base = process.env.PRICES_FROM_API;
+  const out = new Map<string, Partial<Record<'USD' | 'PEN', number>>>();
+  if (!base) return out;
+  for (const currency of ['USD', 'PEN'] as const) {
+    try {
+      const res = await fetch(
+        `${base}/api/public/tour-prices?currency=${currency}`,
+      );
+      if (!res.ok) throw new Error(`answered ${res.status}`);
+      const body = (await res.json()) as {
+        data: { slug: string; fromCents: number; unit: string }[];
+      };
+      for (const p of body.data) {
+        if (p.unit !== 'PER_PERSON') continue;
+        out.set(p.slug, { ...out.get(p.slug), [currency]: p.fromCents });
+      }
+    } catch (e) {
+      console.warn(
+        `seed-local: sin precios de ${base} (${currency}): ${(e as Error).message}`,
+      );
+    }
+  }
+  return out;
+}
+
 type SeedTour = { slug: string; priceFrom?: number; durationHours?: number };
 
 /** Precio "desde" (USD) y duración de cada tour según la semilla del CMS, si está a mano. */
@@ -199,6 +228,7 @@ async function main() {
 
   const catalog = seedCatalog();
   const tours = await cmsTours();
+  const remote = await remotePrices();
   for (const t of tours) {
     const durationHours = catalog.get(t.slug)?.durationHours ?? 3;
     const ref = await prisma.tourRef.upsert({
@@ -247,6 +277,19 @@ async function main() {
             maxPeople: 6,
           },
         ]),
+      });
+    }
+
+    // Donde staging tiene precio, el compartido por persona queda igual que allí.
+    for (const [currency, cents] of Object.entries(remote.get(t.slug) ?? {})) {
+      await prisma.priceRule.updateMany({
+        where: {
+          tourRefId: ref.id,
+          currency: currency as 'USD' | 'PEN',
+          format: 'SHARED',
+          unit: 'PER_PERSON',
+        },
+        data: { adultCents: cents, childCents: Math.round(cents * 0.8) },
       });
     }
 
