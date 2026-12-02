@@ -16,3 +16,5 @@ process.env.THROTTLE_SCALE = '1000';
 process.env.CMS_WEBHOOK_SECRET = 'e2e-cms-webhook-secret-0123456789abcdef';
 process.env.PAYMENT_GATEWAY_MODE = 'fake';
 process.env.BILLING_MODE = 'fake';
+// S/ 700: boletas en PEN hasta ese total sin datos del cliente.
+process.env.BILLING_ANONYMOUS_BOLETA_MAX_CENTS = '70000';

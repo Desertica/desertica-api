@@ -2770,8 +2770,11 @@ components:
         minHeightCm: { type: [integer, 'null'] }
     PublicBookingRules:
       type: object
-      required: [depositPercent, availabilityMonths, adultsMin, childrenMin, peopleMax]
+      required: [depositPercent, availabilityMonths, adultsMin, childrenMin, peopleMax, anonymousBoletaMaxCents]
       properties:
+        anonymousBoletaMaxCents:
+          type: integer
+          description: Total máximo (céntimos de PEN) de una reserva sin datos de comprobante. 0 = siempre se piden.
         depositPercent: { type: integer, description: Porcentaje del total que se cobra como depósito. }
         availabilityMonths: { type: integer, description: Meses que muestra el calendario (incluye el actual). }
         adultsMin: { type: integer }
@@ -3021,7 +3024,7 @@ components:
         referrer: { type: string }
     CreatePublicBooking:
       type: object
-      required: [holdToken, currency, adults, customer, billing, paymentKind, acceptedLegalDocumentIds]
+      required: [holdToken, currency, adults, customer, paymentKind, acceptedLegalDocumentIds]
       properties:
         holdToken: { type: string }
         currency: { $ref: '#/components/schemas/Currency' }
@@ -3031,7 +3034,11 @@ components:
         passengers:
           type: array
           items: { $ref: '#/components/schemas/PassengerInput' }
-        billing: { $ref: '#/components/schemas/Billing' }
+        billing:
+          allOf: [{ $ref: '#/components/schemas/Billing' }]
+          description: |
+            Sin `billing` se emite una boleta sin datos del cliente («CLIENTES VARIOS»). Solo vale en PEN y con un
+            total de `anonymousBoletaMaxCents` (`getPublicBookingRules`) o menos; si no, 422.
         paymentKind: { type: string, enum: [FULL, DEPOSIT] }
         acceptedLegalDocumentIds:
           type: array
@@ -3110,7 +3117,18 @@ components:
             refundDueCents:
               type: integer
               description: Reembolsos calculados (cancelación, cambio de precio) que aún no se ejecutaron.
-            billing: { $ref: '#/components/schemas/Billing' }
+            billing:
+              type: object
+              required: [docType]
+              description: Lo que se recibió como `Billing`; solo `docType` si la boleta va sin datos del cliente o se borraron.
+              properties:
+                docType: { type: string, enum: [BOLETA, FACTURA] }
+                name: { type: string }
+                idDocType: { $ref: '#/components/schemas/IdDocType' }
+                idDocNumber: { type: string }
+                address: { type: string }
+                email: { type: string, format: email }
+                erased: { type: boolean }
             notes: { type: [string, 'null'] }
             locale: { type: string }
             priceSnapshot: { type: object, additionalProperties: true }

@@ -33,6 +33,7 @@ import {
   normalizeEmail,
   toJson,
   validateBilling,
+  allowsAnonymousBoleta,
 } from './booking-support';
 import {
   CreateManualBookingDto,
@@ -113,7 +114,7 @@ export class BookingCreationService {
       ctx.idempotencyKey !== undefined &&
       (await this.idempotency.has('createPublicBooking', ctx.idempotencyKey));
     if (!retry) await this.captcha.verify(dto.turnstileToken, ctx.ip);
-    validateBilling(dto.billing);
+    if (dto.billing) validateBilling(dto.billing);
     const children = dto.children ?? 0;
     const people = dto.adults + children;
     await this.settings.assertPartySize({
@@ -193,6 +194,20 @@ export class BookingCreationService {
           tx,
         );
         const price = priceBooking(rule, dto.adults, children);
+        if (
+          !dto.billing &&
+          !allowsAnonymousBoleta(
+            dto.currency,
+            price.totalCents,
+            this.config.get('BILLING_ANONYMOUS_BOLETA_MAX_CENTS', {
+              infer: true,
+            }),
+          )
+        ) {
+          throw new UnprocessableEntityException(
+            'billing is required for this amount or currency',
+          );
+        }
         const depositPercent = await this.settings.getNumber(
           'depositPercent',
           tx,
@@ -222,7 +237,7 @@ export class BookingCreationService {
           }),
           customer: dto.customer,
           passengers: dto.passengers ?? [],
-          billing: toJson(dto.billing),
+          billing: toJson(dto.billing ?? { docType: 'BOLETA' }),
           holdId: hold.id,
           notes: dto.notes,
           locale,

@@ -104,7 +104,8 @@ export class CreatePublicBookingDto {
   @ValidateNested({ each: true })
   @Type(() => PassengerInputDto)
   passengers?: PassengerInputDto[];
-  @ValidateNested() @Type(() => BillingDto) billing!: BillingDto;
+  /** Sin datos: boleta «CLIENTES VARIOS» si el total lo permite (`allowsAnonymousBoleta`). */
+  @IsOptional() @ValidateNested() @Type(() => BillingDto) billing?: BillingDto;
   @IsEnum({ FULL: 'FULL', DEPOSIT: 'DEPOSIT' }) paymentKind!:
     'FULL' | 'DEPOSIT';
   @IsArray()

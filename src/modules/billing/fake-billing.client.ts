@@ -164,7 +164,7 @@ export class FakeBillingClient implements BillingClient {
     if (r.items.reduce((n, i) => n + i.totalCents, 0) !== r.totalCents) {
       throw invalid('totalCents must equal the sum of the items');
     }
-    if (r.docType === 'FACTURA' && r.customer.idDocType !== 'RUC') {
+    if (r.docType === 'FACTURA' && r.customer?.idDocType !== 'RUC') {
       throw invalid('A factura needs a RUC receptor');
     }
   }

@@ -1,5 +1,6 @@
 import { UnprocessableEntityException } from '@nestjs/common';
 import {
+  allowsAnonymousBoleta,
   generateReference,
   generateToken,
   isValidDocument,
@@ -63,5 +64,14 @@ describe('documents and billing', () => {
     bad({ ...factura, idDocType: 'DNI', idDocNumber: '12345678' });
     bad({ ...factura, address: undefined });
     bad({ ...boleta, idDocType: 'RUC', idDocNumber: '20123456789' });
+  });
+});
+
+describe('allowsAnonymousBoleta', () => {
+  it('allows a PEN boleta up to the cap, never in USD or with the cap off', () => {
+    expect(allowsAnonymousBoleta('PEN', 70000, 70000)).toBe(true);
+    expect(allowsAnonymousBoleta('PEN', 70001, 70000)).toBe(false);
+    expect(allowsAnonymousBoleta('USD', 100, 70000)).toBe(false);
+    expect(allowsAnonymousBoleta('PEN', 100, 0)).toBe(false);
   });
 });

@@ -39,7 +39,8 @@ export interface EmitRequest {
   /** Obligatorio si la moneda es USD. */
   exchangeRate?: string;
   igvRate: string;
-  customer: BillingCustomer;
+  /** Sin él: boleta «CLIENTES VARIOS» (o nota de una), si billing lo admite por el monto. */
+  customer?: BillingCustomer;
   items: BillingItem[];
   totalCents: number;
   submission?: 'IMMEDIATE' | 'DAILY_SUMMARY';

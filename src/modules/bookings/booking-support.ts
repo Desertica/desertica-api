@@ -61,6 +61,18 @@ export function validateBilling(billing: BillingDto): void {
   }
 }
 
+/**
+ * RCP art. 8: una boleta puede ir sin datos del cliente («CLIENTES VARIOS») si el total no pasa del tope.
+ * Solo en PEN: `desertica-billing` no lo admite en USD.
+ */
+export function allowsAnonymousBoleta(
+  currency: string,
+  totalCents: number,
+  maxCents: number,
+): boolean {
+  return maxCents > 0 && currency === 'PEN' && totalCents <= maxCents;
+}
+
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }

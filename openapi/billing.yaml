@@ -301,7 +301,7 @@ components:
         number: { type: integer }
     EmitDocumentRequest:
       type: object
-      required: [externalId, docType, series, number, issueDate, currency, igvRate, customer, items, totalCents]
+      required: [externalId, docType, series, number, issueDate, currency, igvRate, items, totalCents]
       properties:
         externalId: { type: string, format: uuid }
         docType: { type: string, enum: [BOLETA, FACTURA, NOTA_CREDITO, NOTA_DEBITO] }
@@ -314,7 +314,11 @@ components:
           description: Tipo de cambio SUNAT; obligatorio si la moneda es USD.
           example: '3.7500'
         igvRate: { type: string, example: '0.1800' }
-        customer: { $ref: '#/components/schemas/Customer' }
+        customer:
+          allOf: [{ $ref: '#/components/schemas/Customer' }]
+          description: |
+            Obligatorio salvo en una boleta en PEN con total de `BILLING_ANONYMOUS_BOLETA_MAX_CENTS` o menos, o en una
+            nota de esa boleta: sin él va tipo `0`, número `-` y «CLIENTES VARIOS».
         items:
           type: array
           minItems: 1

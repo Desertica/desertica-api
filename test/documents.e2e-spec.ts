@@ -238,6 +238,38 @@ describe('Comprobantes (e2e)', () => {
       expect(((res.body as Body).series as string)[0]).toBe('F');
     });
 
+    it('issues a PEN boleta and its credit note without receptor when the booking has no billing data', async () => {
+      const { b, p } = await paidBooking({
+        currency: 'PEN',
+        adults: 1,
+        billing: { docType: 'BOLETA' },
+      });
+      const res = await issue(admin, b.id, { paymentId: p.id }).expect(202);
+      const id = (res.body as Body).id as string;
+      await worker.runOnce(FAR(), [id]);
+      expect(billing.documents.get(id)!.request.customer).toBeUndefined();
+      expect((await document(id)).status).toBe('ACCEPTED');
+
+      const note = await http()
+        .post(`/api/documents/${id}/credit-note`)
+        .set(admin.auth)
+        .send({ reason: 'El tour no salió', amountCents: 1000 })
+        .expect(202);
+      await worker.runOnce(FAR(), [(note.body as Body).id as string]);
+      expect(
+        billing.documents.get((note.body as Body).id as string)!.request
+          .customer,
+      ).toBeUndefined();
+
+      // Sin datos y por encima del tope no se emite.
+      const big = await paidBooking({
+        currency: 'PEN',
+        adults: 2,
+        billing: { docType: 'BOLETA' },
+      });
+      await issue(admin, big.b.id, { paymentId: big.p.id }).expect(422);
+    });
+
     it('uses the exchange rate loaded for the date and none for PEN', async () => {
       const today = new Date(Date.now() - 5 * 3_600_000)
         .toISOString()

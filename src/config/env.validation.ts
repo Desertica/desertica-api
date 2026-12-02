@@ -212,6 +212,11 @@ export const envSchema = Joi.object({
   BILLING_SUBMISSION: Joi.string()
     .valid('IMMEDIATE', 'DAILY_SUMMARY')
     .optional(),
+  /**
+   * Boletas en PEN por este total (céntimos, IGV incluido) o menos pueden ir sin datos del cliente
+   * (RCP art. 8: S/ 700). 0 = siempre con datos. Debe valer lo mismo que en `desertica-billing`.
+   */
+  BILLING_ANONYMOUS_BOLETA_MAX_CENTS: Joi.number().integer().min(0).default(0),
   /** Dónde se guardan los XML, CDR y PDF: directorio local o bucket S3 compatible (R2) privado. */
   DOCUMENT_STORAGE: Joi.string().valid('local', 's3').default('local'),
   /** Directorio local (nunca en Git). Con `s3` solo lo usa la migración al bucket. */
@@ -290,6 +295,7 @@ export interface EnvVars {
   BILLING_URL: string;
   BILLING_SERVICE_TOKEN: string;
   BILLING_SUBMISSION?: 'IMMEDIATE' | 'DAILY_SUMMARY';
+  BILLING_ANONYMOUS_BOLETA_MAX_CENTS: number;
   DOCUMENT_STORAGE: 'local' | 's3';
   DOCUMENT_STORAGE_DIR: string;
   DOCUMENT_S3_BUCKET: string;

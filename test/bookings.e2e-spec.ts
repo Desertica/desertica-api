@@ -683,6 +683,36 @@ describe('Reservas (e2e)', () => {
       ]);
     });
 
+    it('takes a PEN booking up to the cap without billing data, never above it or in USD', async () => {
+      const dep = await fx.departure();
+      const { id } = await webBooking(dep.id, {
+        currency: 'PEN',
+        adults: 1,
+        billing: undefined,
+      });
+      expect(
+        (await prisma.booking.findUniqueOrThrow({ where: { id } })).billing,
+      ).toEqual({ docType: 'BOLETA' });
+
+      for (const over of [
+        { currency: 'PEN', adults: 2 }, // S/ 720
+        { currency: 'USD', adults: 1 },
+      ]) {
+        const h = await hold(dep.id, over.adults).expect(201);
+        await http()
+          .post('/api/public/bookings')
+          .send(
+            bookingBody((h.body as Body).token, {
+              ...over,
+              billing: undefined,
+            }),
+          )
+          .expect(422);
+      }
+      const rules = await http().get('/api/public/booking-rules').expect(200);
+      expect((rules.body as Body).anonymousBoletaMaxCents).toBe(70000);
+    });
+
     it('does not create waivers when the tour does not require them', async () => {
       const noWaiver = await createCatalog(app, { requiresWaiver: false });
       const dep = await noWaiver.departure();
@@ -2589,6 +2619,7 @@ describe('Reservas (e2e)', () => {
       expect(res.body).toEqual({
         ...defaults,
         depositPercent: (res.body as Body).depositPercent as number,
+        anonymousBoletaMaxCents: 70000,
       });
       await save({ adultsMin: 2, peopleMax: 4 });
       const after = await http().get('/api/public/booking-rules').expect(200);

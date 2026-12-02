@@ -19,6 +19,7 @@ import { StaffAlertsService } from '../alerts/staff-alerts.service';
 import { AuditService } from '../audit/audit.service';
 import type { AuthUser } from '../auth/auth.types';
 import { toDocumentDto } from '../bookings/booking.mappers';
+import { allowsAnonymousBoleta } from '../bookings/booking-support';
 import type { EmitRequest } from '../billing/billing-client';
 import {
   DOCUMENT_STORAGE,
@@ -49,6 +50,12 @@ interface BillingData {
   address?: string;
   email?: string;
 }
+
+/** El receptor guardado en un comprobante; `undefined` si fue una boleta sin datos (`{}`). */
+const receiverOf = (snapshot: unknown): EmitRequest['customer'] =>
+  (snapshot as { idDocNumber?: string } | null)?.idDocNumber
+    ? (snapshot as EmitRequest['customer'])
+    : undefined;
 
 const FILE_KEY = {
   xml: 'xmlKey',
@@ -156,7 +163,18 @@ export class DocumentsService {
       );
     }
     const billing = p.booking.billing as BillingData;
-    if (!billing?.name || !billing.idDocType || !billing.idDocNumber) {
+    const identified = Boolean(
+      billing?.name && billing.idDocType && billing.idDocNumber,
+    );
+    const anonymous =
+      !identified &&
+      p.docType === 'BOLETA' &&
+      allowsAnonymousBoleta(
+        p.booking.currency,
+        p.totalCents,
+        this.config.get('BILLING_ANONYMOUS_BOLETA_MAX_CENTS', { infer: true }),
+      );
+    if (!identified && !anonymous) {
       throw new UnprocessableEntityException('The booking has no billing data');
     }
     if (p.docType === 'FACTURA' && billing.idDocType !== 'RUC') {
@@ -177,13 +195,16 @@ export class DocumentsService {
       p.booking.currency === 'USD'
         ? await this.exchange.rateFor(issueDate, tx)
         : null;
-    const customer = {
-      idDocType: billing.idDocType,
-      idDocNumber: billing.idDocNumber,
-      name: billing.name,
-      ...(billing.address ? { address: billing.address } : {}),
-      ...(billing.email ? { email: billing.email } : {}),
-    };
+    // `{}` en el snapshot = boleta «CLIENTES VARIOS»; sus notas tampoco llevan receptor.
+    const customer = anonymous
+      ? {}
+      : {
+          idDocType: billing.idDocType,
+          idDocNumber: billing.idDocNumber,
+          name: billing.name,
+          ...(billing.address ? { address: billing.address } : {}),
+          ...(billing.email ? { email: billing.email } : {}),
+        };
     const doc = await tx.document.create({
       data: {
         bookingId: p.booking.id,
@@ -208,7 +229,7 @@ export class DocumentsService {
     const emit = this.baseRequest(doc, {
       igvRate,
       issueDate,
-      customer,
+      customer: receiverOf(customer),
       items: [
         {
           description:
@@ -252,7 +273,7 @@ export class DocumentsService {
     p: {
       igvRate: string;
       issueDate: string;
-      customer: EmitRequest['customer'];
+      customer?: EmitRequest['customer'];
       items: EmitRequest['items'];
     } & Partial<EmitRequest>,
   ): EmitRequest {
@@ -268,7 +289,7 @@ export class DocumentsService {
         ? { exchangeRate: doc.exchangeRate.toFixed(4) }
         : {}),
       igvRate: p.igvRate,
-      customer: p.customer,
+      ...(p.customer ? { customer: p.customer } : {}),
       items: p.items,
       totalCents: doc.totalCents,
       ...(submission ? { submission } : {}),
@@ -518,7 +539,7 @@ export class DocumentsService {
     const emit = this.baseRequest(doc, {
       igvRate: company.igvRate.toFixed(4),
       issueDate: limaDate(new Date()),
-      customer: related.customerSnapshot as unknown as EmitRequest['customer'],
+      customer: receiverOf(related.customerSnapshot),
       items: [
         {
           description: reason.slice(0, 250),

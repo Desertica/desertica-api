@@ -11,7 +11,9 @@ import {
   Query,
   Req,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
+import type { EnvVars } from '../../config/env.validation';
 import { rateLimit } from '../../common/throttle';
 import type { Request } from 'express';
 import { UuidPipe } from '../../common/pipes/id-pipes';
@@ -232,12 +234,19 @@ export class PublicCatalogController {
     private readonly prices: PricesService,
     private readonly tourRefs: TourRefsService,
     private readonly settings: SettingsService,
+    private readonly config: ConfigService<EnvVars, true>,
   ) {}
 
   @Get('booking-rules')
   @Throttle(rateLimit(60, 60_000))
-  bookingRules() {
-    return this.settings.bookingRules();
+  async bookingRules() {
+    return {
+      ...(await this.settings.bookingRules()),
+      anonymousBoletaMaxCents: this.config.get(
+        'BILLING_ANONYMOUS_BOLETA_MAX_CENTS',
+        { infer: true },
+      ),
+    };
   }
 
   @Get('tours')
