@@ -468,6 +468,53 @@ describe('Pagos por pasarela (e2e)', () => {
       );
     });
 
+    it('cancels an abandoned 3DS when a new charge starts, and never sends the 3DS retry twice', async () => {
+      const b = await webBooking({ currency: 'PEN' });
+      const first = await culqiCharge(b, 'tok_3ds').expect(201);
+      const paymentId = (first.body as Body).paymentId as string;
+      // El banco falló la autenticación y la persona vuelve a intentar con otra tarjeta.
+      await culqiCharge(b, 'tok_declined').expect(201);
+      expect((await payment(paymentId)).status).toBe('CANCELLED');
+      await culqiCharge(b, 'tok_3ds', {
+        paymentId,
+        authentication3DS: { eci: '05', xid: 'x', cavv: 'c' },
+      }).expect(409);
+
+      const again = await culqiCharge(b, 'tok_3ds').expect(201);
+      const id = (again.body as Body).paymentId as string;
+      await prisma.payment.update({
+        where: { id },
+        data: { failureCode: 'charge_3ds_sent' },
+      });
+      const res = await culqiCharge(b, 'tok_3ds', {
+        paymentId: id,
+        authentication3DS: { eci: '05', xid: 'x', cavv: 'c' },
+      }).expect(201);
+      expect((res.body as Body).status).toBe('REQUIRES_ACTION');
+      expect((await booking(b.id)).status).toBe('PENDING_PAYMENT');
+    });
+
+    it('stops charging a booking after too many failed attempts', async () => {
+      const b = await webBooking();
+      for (let i = 0; i < 5; i++) {
+        await culqiCharge(b, 'tok_declined').expect(201);
+      }
+      await culqiCharge(b, 'tok_ok').expect(429);
+      expect((await booking(b.id)).status).toBe('PENDING_PAYMENT');
+    });
+
+    it('refuses a charge from a blocked email', async () => {
+      const b = await webBooking();
+      const email = `blocked-${rand()}@example.com`;
+      await prisma.blockedIdentity.create({
+        data: { kind: 'EMAIL', value: email },
+      });
+      await culqiCharge(b, 'tok_ok', { email }).expect(403);
+      expect(await prisma.payment.count({ where: { bookingId: b.id } })).toBe(
+        0,
+      );
+    });
+
     it('leaves an unresolved charge pending until the webhook arrives', async () => {
       const b = await webBooking({ currency: 'PEN' });
       const res = await culqiCharge(b, 'tok_pending').expect(201);

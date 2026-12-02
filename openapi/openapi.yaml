@@ -372,8 +372,10 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CulqiChargeResult' }
+        '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
         '502': { $ref: '#/components/responses/Error' }
   /public/payment-links/{token}:
     get:
@@ -419,9 +421,11 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CulqiChargeResult' }
+        '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '410': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/Error' }
         '502': { $ref: '#/components/responses/Error' }
   /public/documents/{id}/pdf:
     get:

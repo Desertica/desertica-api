@@ -3,6 +3,8 @@ import {
   BadGatewayException,
   ConflictException,
   GoneException,
+  HttpException,
+  HttpStatus,
   NotFoundException,
   Injectable,
   Logger,
@@ -30,6 +32,12 @@ import {
 /** Un cobro abierto de un enlace bloquea otro intento durante este tiempo. */
 const LINK_IN_PROGRESS_MS = 10 * 60_000;
 const MAX_3DS_BYTES = 4_000;
+/** Tope de cobros fallidos por reserva en la ventana: frena el testeo de tarjetas robadas. */
+const MAX_FAILED_ATTEMPTS = 5;
+const FAILED_WINDOW_MS = 24 * 60 * 60_000;
+/** Marcas en `failureCode` de un cargo ya enviado a Culqi: nunca se reenvía el mismo. */
+const CHARGE_SENT = 'charge_sent';
+const CHARGE_3DS_SENT = 'charge_3ds_sent';
 
 export interface CulqiInput {
   token: string;
@@ -213,11 +221,47 @@ export class PaymentsService {
         !existing ||
         existing.bookingId !== booking.id ||
         existing.provider !== 'CULQI' ||
-        existing.status !== 'REQUIRES_ACTION'
+        existing.status !== 'REQUIRES_ACTION' ||
+        (link !== null && existing.paymentLinkId !== link.id)
       ) {
         throw new ConflictException('That payment is not waiting for 3DS');
       }
       return { paymentId: existing.id };
+    }
+
+    const failed = await tx.payment.count({
+      where: {
+        bookingId: booking.id,
+        status: 'FAILED',
+        createdAt: { gt: new Date(Date.now() - FAILED_WINDOW_MS) },
+      },
+    });
+    if (failed >= MAX_FAILED_ATTEMPTS) {
+      throw new HttpException(
+        'Too many failed payment attempts',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    // Un 3DS que quedó a medias (falló o se cerró la ventana) no se puede continuar
+    // después de abrir otro cobro, ni deja el enlace ni el cupo retenidos.
+    const stale = await tx.payment.updateMany({
+      where: {
+        bookingId: booking.id,
+        status: 'REQUIRES_ACTION',
+      },
+      data: { status: 'CANCELLED', failureCode: 'superseded' },
+    });
+    if (stale.count > 0) {
+      await this.audit.record(
+        {
+          action: 'payment.cancelled',
+          entity: 'Booking',
+          entityId: booking.id,
+          after: { reason: 'superseded_3ds', count: stale.count },
+        },
+        tx,
+      );
     }
 
     if (link) {
@@ -278,9 +322,15 @@ export class PaymentsService {
     const description = `Desertica ${payment.booking.reference}`;
 
     const culqi = params.culqi!;
+    // Cada fase (cargo y reintento 3DS) llega a Culqi una sola vez; si no hubo respuesta
+    // clara, el webhook decide: reintentar con otro token podría cobrar dos veces.
     const canCharge =
-      (payment.status === 'PENDING' && !payment.providerRef) ||
-      (payment.status === 'REQUIRES_ACTION' && !!culqi.authentication3DS);
+      (payment.status === 'PENDING' &&
+        !payment.providerRef &&
+        !payment.failureCode) ||
+      (payment.status === 'REQUIRES_ACTION' &&
+        !!culqi.authentication3DS &&
+        payment.failureCode !== CHARGE_3DS_SENT);
     let failureMessage: string | null = null;
     if (canCharge && (await this.claimCharge(payment))) {
       let gw: GatewayPayment | undefined;
@@ -377,7 +427,10 @@ export class PaymentsService {
         status: payment.status,
         updatedAt: payment.updatedAt,
       },
-      data: { failureCode: null },
+      data: {
+        failureCode:
+          payment.status === 'PENDING' ? CHARGE_SENT : CHARGE_3DS_SENT,
+      },
     });
     return count === 1;
   }
@@ -393,7 +446,13 @@ export class PaymentsService {
     );
     await this.prisma.payment
       .updateMany({
-        where: { id: paymentId, status: 'PENDING', providerRef: null },
+        where: {
+          id: paymentId,
+          OR: [
+            { status: 'PENDING', providerRef: null },
+            { status: 'REQUIRES_ACTION' },
+          ],
+        },
         data: {
           status: code === 'gateway_not_configured' ? 'CANCELLED' : 'FAILED',
           failureCode: code,
