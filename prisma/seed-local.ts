@@ -233,7 +233,8 @@ async function main() {
     const durationHours = catalog.get(t.slug)?.durationHours ?? 3;
     const ref = await prisma.tourRef.upsert({
       where: { slug: t.slug },
-      update: { title: t.title, cmsSyncedAt: new Date() },
+      // active again on every run: the API's e2e tests may leave real tours switched off in this database
+      update: { title: t.title, active: true, cmsSyncedAt: new Date() },
       create: {
         slug: t.slug,
         title: t.title,
