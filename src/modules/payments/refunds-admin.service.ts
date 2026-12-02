@@ -291,6 +291,27 @@ export class RefundsService {
     }
 
     if (!refund) {
+      // Un reembolso nuestro cuya respuesta se perdió quedó como `unconfirmed:`; este es
+      // su id real. Se adopta en vez de contarlo otra vez como externo.
+      const lost = await tx.refund.findFirst({
+        where: {
+          paymentId: payment.id,
+          amountCents: gw.amountCents,
+          providerRef: { startsWith: 'unconfirmed:' },
+        },
+        orderBy: { createdAt: 'asc' },
+        include: { payment: true },
+      });
+      if (lost) {
+        refund = await tx.refund.update({
+          where: { id: lost.id },
+          data: { providerRef: gw.providerRef },
+          include: { payment: true },
+        });
+      }
+    }
+
+    if (!refund) {
       // Hecho desde el panel de la pasarela: no hay fila nuestra.
       if (gw.status === 'PENDING') return;
       // El monto viene del aviso y no se reconsulta: nunca se acepta más de lo que queda por devolver.

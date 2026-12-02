@@ -108,6 +108,10 @@ export class RefundsExecutor {
               where: { id: refundId },
             });
             if (current.status !== 'PENDING') return 'skipped';
+            // La reserva se bloquea ANTES de llamar a la pasarela: el webhook del reembolso
+            // espera aquí y, al entrar, ya ve el `providerRef` (si no, lo contaría otra vez
+            // como un reembolso externo).
+            await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${head.payment.bookingId} FOR UPDATE`;
 
             let result: GatewayRefund;
             try {
@@ -180,7 +184,6 @@ export class RefundsExecutor {
               });
               return 'failed';
             }
-            await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${head.payment.bookingId} FOR UPDATE`;
             if (result.status === 'SUCCEEDED') {
               await tx.refund.update({
                 where: { id: refundId },

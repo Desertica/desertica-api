@@ -308,6 +308,27 @@ describe('Endurecimiento de pagos, reembolsos y comprobantes (e2e)', () => {
       expect((await booking(b.id)).refundedCents).toBe(3000);
       await app.get(RefundSweeper).runOnce();
       expect(culqi.refunds.length).toBe(before); // no hubo una segunda llamada real
+
+      // Después llega el webhook con el id real: se adopta, no se cuenta como otro reembolso.
+      const real = `re_${rand()}${rand()}`;
+      await postWebhook(app, 'culqi', {
+        kind: 'refund',
+        eventId: evt(),
+        type: 'refund.updated',
+        refund: {
+          providerRef: real,
+          paymentProviderRef: p.providerRef!,
+          status: 'SUCCEEDED',
+          amountCents: 3000,
+        },
+      }).expect(200);
+      expect(await prisma.refund.count({ where: { paymentId: p.id } })).toBe(1);
+      expect(
+        (await prisma.refund.findUniqueOrThrow({ where: { id: row.id } }))
+          .providerRef,
+      ).toBe(real);
+      expect(await payment(p.id)).toMatchObject({ refundedCents: 3000 });
+      expect((await booking(b.id)).refundedCents).toBe(3000);
     });
 
     it('retries when the gateway did not apply it, and gives up for the staff when it cannot tell', async () => {
