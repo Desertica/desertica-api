@@ -1,6 +1,12 @@
 import 'dotenv/config';
+import { e2eDatabaseUrl } from './e2e-database';
 
 process.env.NODE_ENV = 'test';
+// Never the local site's database: see e2e-database.ts.
+const e2eUrl = e2eDatabaseUrl();
+if (e2eUrl) {
+  process.env.DATABASE_URL = e2eUrl;
+}
 process.env.LOG_LEVEL = 'silent';
 process.env.AUTH_ALLOW_FAKE_GOOGLE = 'true';
 process.env.CORS_ORIGINS = 'http://localhost:4200,http://localhost:4300';
