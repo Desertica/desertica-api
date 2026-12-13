@@ -190,17 +190,17 @@ describe('Full days (e2e)', () => {
       .get(`/api/public/full-day-plans/${slug}/availability`)
       .query({ date: day, currency: 'PEN' });
     const blocks = (res.body as { data: Body[] }).data;
-    const segments = [];
-    for (const b of blocks) {
-      const hold = await http()
-        .post('/api/public/holds')
-        .send({ departureId: b.departures[0].departureId, seats: 2 })
-        .expect(201);
-      segments.push({
-        blockId: b.blockId,
-        holdToken: (hold.body as Body).token,
-      });
-    }
+    const held = await http()
+      .post('/api/public/full-day-holds')
+      .send({
+        departureIds: blocks.map((b) => b.departures[0].departureId),
+        seats: 2,
+      })
+      .expect(201);
+    const segments = blocks.map((b, i) => ({
+      blockId: b.blockId,
+      holdToken: (held.body as { data: Body[] }).data[i].token as string,
+    }));
     const body = {
       planSlug: slug,
       segments,

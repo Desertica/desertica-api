@@ -258,3 +258,13 @@ export class CreateFullDayBookingDto extends OmitType(CreatePublicBookingDto, [
   @Type(() => FullDayHoldDto)
   segments!: FullDayHoldDto[];
 }
+
+export class CreateFullDayHoldsDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(6)
+  @IsUUID(undefined, { each: true })
+  departureIds!: string[];
+  @IsInt() @Min(1) @Max(20) seats!: number;
+  @IsOptional() @IsString() @MaxLength(2048) turnstileToken?: string;
+}

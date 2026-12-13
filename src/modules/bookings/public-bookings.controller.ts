@@ -21,6 +21,7 @@ import { PublicAccessService } from './public-access.service';
 import {
   CreateHoldDto,
   CreateFullDayBookingDto,
+  CreateFullDayHoldsDto,
   CreatePublicBookingDto,
   RequestAccessDto,
 } from './dto/booking.dto';
@@ -45,6 +46,19 @@ export class PublicBookingsController {
       ip: req.ip,
       turnstileToken: dto.turnstileToken,
     });
+  }
+
+  @Post('full-day-holds')
+  @Throttle(rateLimit(10, 60_000))
+  async createFullDayHolds(
+    @Body() dto: CreateFullDayHoldsDto,
+    @Req() req: Request,
+  ) {
+    const data = await this.holds.createMany(dto.departureIds, dto.seats, {
+      ip: req.ip,
+      turnstileToken: dto.turnstileToken,
+    });
+    return { data };
   }
 
   @Delete('holds/:token')
