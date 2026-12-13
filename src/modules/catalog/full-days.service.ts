@@ -14,6 +14,7 @@ import { AvailabilityService } from './availability.service';
 import {
   FullDayPlanInputDto,
   FullDayQuoteRequestDto,
+  FullDaySuggestionsQuery,
 } from './dto/full-day.dto';
 import {
   between,
@@ -352,6 +353,108 @@ export class FullDaysService {
       transferCents: split.transferCents,
       totalCents,
       depositCents: computeDeposit(totalCents, depositPercent),
+    };
+  }
+
+  /**
+   * Full days de dos tours que se pueden armar a partir de una salida: en cada
+   * plantilla activa donde la salida cae en un bloque, la salida de cada otro
+   * bloque con cupo que deja menos espera y pasa las reglas. Máximo 3, por espera.
+   */
+  async suggestions(q: FullDaySuggestionsQuery, now = new Date()) {
+    const base = await this.prisma.departure.findUnique({
+      where: { id: q.departureId },
+      select: { id: true, startsAt: true, tourRefId: true },
+    });
+    if (!base) return { data: [] };
+    const date = limaDate(base.startsAt);
+    const at = limaMinutes(base.startsAt);
+    const people = q.adults + (q.children ?? 0);
+    const plans = await this.prisma.fullDayPlan.findMany({
+      where: {
+        active: true,
+        blocks: { some: { tours: { some: { tourRefId: base.tourRefId } } } },
+      },
+      include: WITH_BLOCKS,
+    });
+
+    const found: {
+      planSlug: string;
+      waitMinutes: number;
+      quote: Awaited<ReturnType<FullDaysService['quote']>>;
+    }[] = [];
+    for (const plan of plans) {
+      const home = plan.blocks.find(
+        (b) =>
+          at >= clockMinutes(b.startTime) &&
+          at < clockMinutes(b.endTime) &&
+          b.tours.some(
+            (t) => t.tourRefId === base.tourRefId && t.tourRef.active,
+          ),
+      );
+      if (!home) continue;
+      const hours = new Map(
+        plan.blocks.flatMap((b) =>
+          b.tours.map((t) => [t.tourRef.slug, t.tourRef.durationHours ?? 0]),
+        ),
+      );
+      const baseSlug = home.tours.find((t) => t.tourRefId === base.tourRefId)!
+        .tourRef.slug;
+      const { data: blocks } = await this.availabilityFor(
+        plan.slug,
+        { date, currency: q.currency },
+        now,
+      );
+      for (const block of plan.blocks) {
+        if (block.id === home.id) continue;
+        const before = block.position < home.position;
+        const options = (
+          blocks.find((b) => b.blockId === block.id)?.departures ?? []
+        )
+          .filter((d) => d.seatsLeft >= people && d.tourSlug !== baseSlug)
+          .map((d) => {
+            const [first, firstSlug, second] = before
+              ? [d.startsAt, d.tourSlug, base.startsAt]
+              : [base.startsAt, baseSlug, d.startsAt];
+            const end =
+              first.getTime() + (hours.get(firstSlug) ?? 0) * 3_600_000;
+            return { d, wait: Math.round((second.getTime() - end) / 60_000) };
+          })
+          .filter((o) => o.wait >= 0)
+          .sort((a, b) => a.wait - b.wait);
+        // La primera que pasa las reglas (traslado, mínimo de tours) gana.
+        for (const o of options) {
+          const segments = [
+            { blockId: home.id, departureId: base.id },
+            { blockId: block.id, departureId: o.d.departureId },
+          ];
+          try {
+            const quote = await this.quote(
+              {
+                planSlug: plan.slug,
+                currency: q.currency,
+                adults: q.adults,
+                children: q.children,
+                segments,
+              },
+              now,
+            );
+            found.push({ planSlug: plan.slug, waitMinutes: o.wait, quote });
+            break;
+          } catch (e) {
+            if (
+              e instanceof UnprocessableEntityException ||
+              e instanceof NotFoundException
+            ) {
+              continue;
+            }
+            throw e;
+          }
+        }
+      }
+    }
+    return {
+      data: found.sort((a, b) => a.waitMinutes - b.waitMinutes).slice(0, 3),
     };
   }
 

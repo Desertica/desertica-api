@@ -181,6 +181,44 @@ describe('Full days (e2e)', () => {
       .expect(422);
   });
 
+  it('suggests the tour of another block that leaves the least wait', async () => {
+    await huacachina.departure({ startsAt: lima(day, '18:00') });
+    const res = await http()
+      .get(`/api/public/full-day-plans/${slug}/availability`)
+      .query({ date: day, currency: 'USD' });
+    const [morning] = (res.body as { data: Body[] }).data;
+    const base = morning.departures[0].departureId as string;
+
+    const found = await http()
+      .get('/api/public/full-day-suggestions')
+      .query({ departureId: base, adults: 2, currency: 'USD' })
+      .expect(200);
+    const [first, ...rest] = (found.body as { data: Body[] }).data;
+    expect(rest).toHaveLength(0);
+    expect(first.planSlug).toBe(slug);
+    expect(first.waitMinutes).toBeGreaterThan(0);
+    expect(first.quote).toMatchObject({ totalCents: 37500 });
+    expect(
+      first.quote.segments.map((s: Body) => [
+        s.tourSlug,
+        limaDate(new Date(s.startsAt as string)),
+      ]),
+    ).toEqual([
+      [paracas.tour.slug, day],
+      [huacachina.tour.slug, day],
+    ]);
+    expect(new Date(first.quote.segments[1].startsAt as string)).toEqual(
+      lima(day, '16:30'),
+    );
+
+    // Sin cupo para el grupo no hay sugerencia.
+    const none = await http()
+      .get('/api/public/full-day-suggestions')
+      .query({ departureId: base, adults: 11, currency: 'USD' })
+      .expect(200);
+    expect((none.body as { data: Body[] }).data).toEqual([]);
+  });
+
   it('books the day as one booking per tour, charges once and issues one boleta with a line per tour', async () => {
     await ensureBilling(app);
     const prisma = app.get(PrismaService);

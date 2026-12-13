@@ -308,6 +308,54 @@ paths:
                                 properties:
                                   tourSlug: { type: string }
         '404': { $ref: '#/components/responses/Error' }
+  /public/full-day-suggestions:
+    get:
+      operationId: listFullDaySuggestions
+      tags: [Public]
+      summary: Tours que se pueden sumar a una salida para armar un full day
+      description: |
+        Para una salida ya elegida, busca las plantillas activas que tienen un bloque con ese tour en ese
+        horario y, en cada otro bloque, la salida del mismo día con cupo para el grupo que deja menos espera
+        entre los dos tours y cumple las reglas de la plantilla. Devuelve como máximo 3 sugerencias ordenadas
+        por espera, cada una cotizada como un full day de dos tours. Lista vacía si no hay ninguna.
+      security: []
+      parameters:
+        - name: departureId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - name: adults
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: children
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 100, default: 0 }
+        - name: currency
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Currency' }
+      responses:
+        '200':
+          description: Sugerencias
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      required: [planSlug, waitMinutes, quote]
+                      properties:
+                        planSlug: { type: string }
+                        waitMinutes:
+                          type: integer
+                          description: Minutos entre el fin del primer tour y el inicio del segundo.
+                        quote: { $ref: '#/components/schemas/FullDayQuote' }
   /public/full-day-quotes:
     post:
       operationId: createFullDayQuote

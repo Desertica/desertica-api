@@ -19,6 +19,7 @@ import {
   FullDayAvailabilityQuery,
   FullDayPlanInputDto,
   FullDayQuoteRequestDto,
+  FullDaySuggestionsQuery,
 } from './dto/full-day.dto';
 import { FullDaysService } from './full-days.service';
 
@@ -78,6 +79,12 @@ export class PublicFullDaysController {
     @Query() q: FullDayAvailabilityQuery,
   ) {
     return this.fullDays.availabilityFor(slug, q);
+  }
+
+  @Get('full-day-suggestions')
+  @Throttle(rateLimit(60, 60_000))
+  suggestions(@Query() q: FullDaySuggestionsQuery) {
+    return this.fullDays.suggestions(q);
   }
 
   @Post('full-day-quotes')

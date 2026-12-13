@@ -98,3 +98,15 @@ export class FullDayQuoteRequestDto {
   @Type(() => FullDaySegmentDto)
   segments!: FullDaySegmentDto[];
 }
+
+export class FullDaySuggestionsQuery {
+  @IsUUID() departureId!: string;
+  @Type(() => Number) @IsInt() @Min(1) @Max(100) adults!: number;
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  children?: number;
+  @IsEnum(Currency) currency!: Currency;
+}
