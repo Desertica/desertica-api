@@ -319,6 +319,7 @@ model TourRef {
   blackouts            Blackout[]
   waivers              Waiver[]
   legalDocuments       LegalDocument[]
+  fullDayBlocks        FullDayBlockTour[]
   createdAt            DateTime            @default(now())
   updatedAt            DateTime            @updatedAt
 }
@@ -388,6 +389,62 @@ model Blackout {
 // ---------------------------------------------------------------------------
 // Reservas
 // ---------------------------------------------------------------------------
+
+enum FullDayTransfer {
+  /// Sin traslado: el cliente llega por su cuenta.
+  NONE
+  INCLUDED
+  /// Con precio aparte (`transferUsdCents` / `transferPenCents`).
+  EXTRA
+}
+
+/// Plantilla de full day: bloques del día en orden y qué tours entran en cada uno.
+/// Solo se combinan tours de la misma plantilla; los textos y fotos viven en el CMS (por `slug`).
+model FullDayPlan {
+  id              String         @id @default(uuid())
+  slug            String         @unique
+  /// Nombre para el backoffice.
+  name            String
+  active          Boolean        @default(true)
+  /// Descuento sobre los tours (no sobre el traslado) desde `minTours`.
+  discountPercent Int            @default(10)
+  minTours        Int            @default(2)
+  blocks          FullDayBlock[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+}
+
+model FullDayBlock {
+  id               String           @id @default(uuid())
+  planId           String
+  plan             FullDayPlan      @relation(fields: [planId], references: [id], onDelete: Cascade)
+  position         Int
+  /// Nombre por idioma: `{ es: string, en: string }`.
+  name             Json
+  /// Slug del destino en el CMS (paracas, huacachina…).
+  destination      String
+  /// Ventana de salida en hora de Lima, `HH:mm`; la salida empieza en `[startTime, endTime)`.
+  startTime        String
+  endTime          String
+  optional         Boolean          @default(true)
+  /// Traslado desde el bloque anterior.
+  transfer         FullDayTransfer  @default(NONE)
+  transferMinutes  Int?
+  transferUsdCents Int?
+  transferPenCents Int?
+  tours            FullDayBlockTour[]
+
+  @@unique([planId, position])
+}
+
+model FullDayBlockTour {
+  blockId   String
+  block     FullDayBlock @relation(fields: [blockId], references: [id], onDelete: Cascade)
+  tourRefId String
+  tourRef   TourRef      @relation(fields: [tourRefId], references: [id])
+
+  @@id([blockId, tourRefId])
+}
 
 model Hold {
   id          String    @id @default(uuid())

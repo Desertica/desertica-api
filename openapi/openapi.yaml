@@ -239,6 +239,98 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Quote' }
         '422': { $ref: '#/components/responses/Error' }
+  /public/full-day-plans:
+    get:
+      operationId: listFullDayPlans
+      tags: [Public]
+      summary: Plantillas de full day activas
+      description: |
+        Cada plantilla trae sus bloques en orden y los tours que se pueden elegir en cada uno. Solo se
+        combinan tours de la misma plantilla. Los textos y las fotos salen del CMS por `slug`.
+      security: []
+      responses:
+        '200':
+          description: Plantillas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/PublicFullDayPlan' }
+  /public/full-day-plans/{slug}/availability:
+    get:
+      operationId: getFullDayAvailability
+      tags: [Public]
+      summary: Salidas de cada bloque de un full day en una fecha
+      description: |
+        Para cada bloque, las salidas a la venta ese día (hora de Lima) de sus tours que empiezan dentro de la
+        ventana del bloque, con cupo y precio. 404 si la plantilla no existe o no está activa.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+        - name: currency
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/Currency' }
+      responses:
+        '200':
+          description: Salidas por bloque
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      required: [blockId, departures]
+                      properties:
+                        blockId: { type: string, format: uuid }
+                        departures:
+                          type: array
+                          items:
+                            allOf:
+                              - $ref: '#/components/schemas/AvailableDeparture'
+                              - type: object
+                                required: [tourSlug]
+                                properties:
+                                  tourSlug: { type: string }
+        '404': { $ref: '#/components/responses/Error' }
+  /public/full-day-quotes:
+    post:
+      operationId: createFullDayQuote
+      tags: [Public]
+      summary: Cotizar un full day
+      description: |
+        Valida las reglas de la plantilla (un tour por bloque, salidas del mismo día dentro de la ventana de cada
+        bloque, en orden y con tiempo para el traslado, mínimo de tours) y cotiza cada salida. El descuento se
+        aplica a los tours, no al traslado. 422 si alguna regla no se cumple.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FullDayQuoteRequest' }
+      responses:
+        '200':
+          description: Cotización
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FullDayQuote' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /public/holds:
     post:
       operationId: createHold
@@ -1159,6 +1251,79 @@ paths:
       responses:
         '404': { $ref: '#/components/responses/Error' }
         '204': { description: Eliminada }
+  /full-day-plans:
+    get:
+      operationId: listAdminFullDayPlans
+      tags: [Catalog]
+      summary: Listar plantillas de full day
+      x-permission: catalog:read
+      responses:
+        '200':
+          description: Plantillas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: '#/components/schemas/FullDayPlan' }
+    post:
+      operationId: createFullDayPlan
+      tags: [Catalog]
+      summary: Crear una plantilla de full day
+      x-permission: catalog:write
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FullDayPlanInput' }
+      responses:
+        '201':
+          description: Plantilla
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FullDayPlan' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /full-day-plans/{id}:
+    get:
+      operationId: getFullDayPlan
+      tags: [Catalog]
+      summary: Ver una plantilla de full day
+      x-permission: catalog:read
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Plantilla
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FullDayPlan' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      operationId: replaceFullDayPlan
+      tags: [Catalog]
+      summary: Reemplazar una plantilla de full day
+      description: Reemplaza la plantilla completa, bloques y tours incluidos.
+      x-permission: catalog:write
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FullDayPlanInput' }
+      responses:
+        '200':
+          description: Plantilla
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FullDayPlan' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /cancellation-policies:
     get:
       operationId: listCancellationPolicies
@@ -2889,6 +3054,78 @@ components:
         startsOn: { type: string, format: date }
         endsOn: { type: string, format: date }
         reason: { type: string }
+    FullDayTransfer:
+      type: string
+      enum: [NONE, INCLUDED, EXTRA]
+      description: Traslado desde el bloque anterior. `EXTRA` lleva precio aparte.
+    LocalizedName:
+      type: object
+      required: [es, en]
+      properties:
+        es: { type: string, minLength: 1, maxLength: 60 }
+        en: { type: string, minLength: 1, maxLength: 60 }
+    FullDayBlockInput:
+      type: object
+      required: [name, destination, startTime, endTime, tourRefIds]
+      properties:
+        name: { $ref: '#/components/schemas/LocalizedName' }
+        destination: { type: string, description: Slug del destino en el CMS. }
+        startTime: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$', description: 'Hora de Lima, HH:mm.' }
+        endTime: { type: string, pattern: '^([01]\d|2[0-3]):[0-5]\d$', description: 'Hora de Lima, HH:mm; mayor que startTime.' }
+        optional: { type: boolean, default: true }
+        transfer: { $ref: '#/components/schemas/FullDayTransfer' }
+        transferMinutes: { type: [integer, 'null'], minimum: 0, maximum: 600 }
+        transferUsdCents: { type: [integer, 'null'], minimum: 0, description: Solo con `EXTRA`; con IGV. }
+        transferPenCents: { type: [integer, 'null'], minimum: 0, description: Solo con `EXTRA`; con IGV. }
+        tourRefIds:
+          type: array
+          minItems: 1
+          items: { type: string, format: uuid }
+    FullDayPlanInput:
+      type: object
+      required: [slug, name, blocks]
+      properties:
+        slug: { type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        active: { type: boolean, default: true }
+        discountPercent: { type: integer, minimum: 0, maximum: 90, default: 10 }
+        minTours: { type: integer, minimum: 1, maximum: 10, default: 2 }
+        blocks:
+          type: array
+          minItems: 1
+          maxItems: 6
+          description: En el orden del día; el primero no lleva traslado.
+          items: { $ref: '#/components/schemas/FullDayBlockInput' }
+    FullDayBlock:
+      allOf:
+        - $ref: '#/components/schemas/FullDayBlockInput'
+        - type: object
+          required: [id, position, optional, transfer, tours]
+          properties:
+            id: { type: string, format: uuid }
+            position: { type: integer }
+            tours:
+              type: array
+              items:
+                type: object
+                required: [tourRefId, slug, title]
+                properties:
+                  tourRefId: { type: string, format: uuid }
+                  slug: { type: string }
+                  title: { type: string }
+    FullDayPlan:
+      type: object
+      required: [id, slug, name, active, discountPercent, minTours, blocks]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        active: { type: boolean }
+        discountPercent: { type: integer }
+        minTours: { type: integer }
+        blocks:
+          type: array
+          items: { $ref: '#/components/schemas/FullDayBlock' }
     CancellationPolicyInput:
       type: object
       required: [key, name, tiers]
@@ -2967,6 +3204,78 @@ components:
             properties:
               hoursBefore: { type: integer }
               refundPercent: { type: integer }
+    PublicFullDayPlan:
+      type: object
+      required: [slug, discountPercent, minTours, blocks]
+      properties:
+        slug: { type: string }
+        discountPercent: { type: integer }
+        minTours: { type: integer }
+        blocks:
+          type: array
+          items:
+            type: object
+            required: [id, position, name, destination, startTime, endTime, optional, transfer, tours]
+            properties:
+              id: { type: string, format: uuid }
+              position: { type: integer }
+              name: { $ref: '#/components/schemas/LocalizedName' }
+              destination: { type: string }
+              startTime: { type: string }
+              endTime: { type: string }
+              optional: { type: boolean }
+              transfer: { $ref: '#/components/schemas/FullDayTransfer' }
+              transferMinutes: { type: [integer, 'null'] }
+              transferUsdCents: { type: [integer, 'null'] }
+              transferPenCents: { type: [integer, 'null'] }
+              tours:
+                type: array
+                items:
+                  type: object
+                  required: [slug]
+                  properties:
+                    slug: { type: string }
+                    durationHours: { type: [integer, 'null'] }
+                    format: { type: [string, 'null'], enum: [SHARED, PRIVATE, BOTH, null] }
+    FullDayQuoteRequest:
+      type: object
+      required: [planSlug, currency, adults, segments]
+      properties:
+        planSlug: { type: string }
+        currency: { $ref: '#/components/schemas/Currency' }
+        adults: { type: integer, minimum: 1 }
+        children: { type: integer, minimum: 0, default: 0 }
+        segments:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items:
+            type: object
+            required: [blockId, departureId]
+            properties:
+              blockId: { type: string, format: uuid }
+              departureId: { type: string, format: uuid }
+    FullDayQuote:
+      type: object
+      required: [currency, segments, toursCents, discountCents, transferCents, totalCents, depositCents]
+      properties:
+        currency: { $ref: '#/components/schemas/Currency' }
+        segments:
+          type: array
+          items:
+            type: object
+            required: [blockId, departureId, tourSlug, startsAt, quote]
+            properties:
+              blockId: { type: string, format: uuid }
+              departureId: { type: string, format: uuid }
+              tourSlug: { type: string }
+              startsAt: { type: string, format: date-time }
+              quote: { $ref: '#/components/schemas/Quote' }
+        toursCents: { type: integer, description: Suma de los tours antes del descuento. }
+        discountCents: { type: integer }
+        transferCents: { type: integer, description: Solo traslados `EXTRA`. }
+        totalCents: { type: integer, description: Con IGV incluido. }
+        depositCents: { type: integer }
     Hold:
       type: object
       required: [token, departureId, seats, expiresAt]

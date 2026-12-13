@@ -14,6 +14,11 @@ import {
 } from './catalog.controllers';
 import { CmsWebhookController } from './cms-webhook.controller';
 import { DeparturesService } from './departures.service';
+import {
+  FullDayPlansController,
+  PublicFullDaysController,
+} from './full-days.controllers';
+import { FullDaysService } from './full-days.service';
 import { ManifestService } from './manifest.service';
 import { PricesService } from './prices.service';
 import { SeatsService } from './seats.service';
@@ -29,6 +34,8 @@ import { TourRefsService } from './tour-refs.service';
     CancellationPoliciesController,
     PublicCatalogController,
     CmsWebhookController,
+    FullDayPlansController,
+    PublicFullDaysController,
   ],
   providers: [
     TourRefsService,
@@ -39,6 +46,7 @@ import { TourRefsService } from './tour-refs.service';
     AvailabilityService,
     ManifestService,
     SeatsService,
+    FullDaysService,
   ],
   exports: [AvailabilityService, SeatsService],
 })
