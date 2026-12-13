@@ -105,3 +105,19 @@ export const fullDayDiscount = (
   tours >= Math.max(2, plan.minTours)
     ? Math.round((toursCents * plan.discountPercent) / 100)
     : 0;
+
+/**
+ * Reparte el descuento del día entre los tours según lo que cuesta cada uno;
+ * el último absorbe el redondeo, así la suma es exacta.
+ */
+export function splitDiscount(
+  tourCents: number[],
+  discountCents: number,
+): number[] {
+  const total = tourCents.reduce((sum, c) => sum + c, 0);
+  if (total === 0) return tourCents.map(() => 0);
+  const shares = tourCents.map((c) => Math.floor((discountCents * c) / total));
+  shares[shares.length - 1] +=
+    discountCents - shares.reduce((s, c) => s + c, 0);
+  return shares;
+}

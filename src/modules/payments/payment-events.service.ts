@@ -15,7 +15,17 @@ import { GatewayRegistry } from './gateway.registry';
 import type { GatewayEvent, GatewayPayment } from './providers/payment-gateway';
 import { DisputesService } from './disputes.service';
 import { RefundsService } from './refunds-admin.service';
-import { SETTLED, newEffects, type Effects } from './payment-state';
+import {
+  SETTLED,
+  lockBookings,
+  newEffects,
+  type Effects,
+} from './payment-state';
+
+/** Un pago y, si es el principal de un full day, los de las otras reservas. */
+const withSplits = (id: string) => ({
+  OR: [{ id }, { leadPaymentId: id }],
+});
 import { RefundsExecutor } from './refunds.service';
 import { StaffAlertsService } from '../alerts/staff-alerts.service';
 
@@ -199,7 +209,7 @@ export class PaymentEventsService {
         // Condicionado al estado: un fallo atrasado nunca pisa un éxito.
         const code = gw.failureCode ?? 'payment_failed';
         const changed = await tx.payment.updateMany({
-          where: { id: payment.id, status: { in: OPEN_PAYMENT } },
+          where: { ...withSplits(payment.id), status: { in: OPEN_PAYMENT } },
           data: { status: 'FAILED', failureCode: code },
         });
         if (changed.count > 0) {
@@ -218,7 +228,7 @@ export class PaymentEventsService {
       }
       case 'CANCELLED': {
         const changed = await tx.payment.updateMany({
-          where: { id: payment.id, status: { in: OPEN_PAYMENT } },
+          where: { ...withSplits(payment.id), status: { in: OPEN_PAYMENT } },
           data: { status: 'CANCELLED' },
         });
         if (changed.count > 0) {
@@ -237,7 +247,7 @@ export class PaymentEventsService {
       }
       case 'REQUIRES_ACTION':
         await tx.payment.updateMany({
-          where: { id: payment.id, status: 'PENDING' },
+          where: { ...withSplits(payment.id), status: 'PENDING' },
           data: { status: 'REQUIRES_ACTION' },
         });
         return;
@@ -256,19 +266,30 @@ export class PaymentEventsService {
     // La reserva se bloquea ANTES de decidir y el pago se vuelve a leer: dos
     // eventos distintos del mismo cobro (ids de evento diferentes) se
     // serializan aquí y el segundo ve el pago ya acreditado.
-    await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${seen.bookingId} FOR UPDATE`;
+    // Full day: el cargo paga también los pagos de las otras reservas del día.
+    const splitIds = await tx.payment.findMany({
+      where: { leadPaymentId: seen.id },
+      select: { bookingId: true },
+    });
+    await lockBookings(tx, [
+      seen.bookingId,
+      ...splitIds.map((s) => s.bookingId),
+    ]);
     const payment = await tx.payment.findUniqueOrThrow({
       where: { id: seen.id },
     });
     if (SETTLED.includes(payment.status)) return;
+    const splits = await tx.payment.findMany({
+      where: { leadPaymentId: payment.id },
+      orderBy: { createdAt: 'asc' },
+    });
+    const chargedCents =
+      payment.amountCents + splits.reduce((sum, s) => sum + s.amountCents, 0);
 
-    if (
-      gw.amountCents !== payment.amountCents ||
-      gw.currency !== payment.currency
-    ) {
+    if (gw.amountCents !== chargedCents || gw.currency !== payment.currency) {
       // La pasarela cobró algo distinto de lo que pedimos: no se acredita a la reserva.
-      await tx.payment.update({
-        where: { id: payment.id },
+      await tx.payment.updateMany({
+        where: withSplits(payment.id),
         data: { status: 'FAILED', failureCode: 'amount_mismatch' },
       });
       await this.audit.record(
@@ -277,7 +298,7 @@ export class PaymentEventsService {
           entity: 'Payment',
           entityId: payment.id,
           before: {
-            amountCents: payment.amountCents,
+            amountCents: chargedCents,
             currency: payment.currency,
           },
           after: { amountCents: gw.amountCents, currency: gw.currency },
@@ -289,7 +310,7 @@ export class PaymentEventsService {
         code: 'payment_amount_mismatch',
         data: {
           paymentId: payment.id,
-          expected: `${payment.amountCents} ${payment.currency}`,
+          expected: `${chargedCents} ${payment.currency}`,
           received: `${gw.amountCents} ${gw.currency}`,
           providerRef: gw.providerRef,
         },
@@ -299,6 +320,18 @@ export class PaymentEventsService {
     }
 
     fx.settledPaymentId = payment.id;
+    for (const row of [payment, ...splits]) {
+      await this.credit(tx, row, gw.method, fx);
+    }
+  }
+
+  /** Acredita un pago (el principal o uno de un full day) a su reserva, ya bloqueada. */
+  private async credit(
+    tx: Tx,
+    payment: PaymentRow,
+    method: GatewayPayment['method'],
+    fx: Effects,
+  ): Promise<void> {
     const booking = await tx.booking.findUniqueOrThrow({
       where: { id: payment.bookingId },
       include: { departure: true },
@@ -309,7 +342,7 @@ export class PaymentEventsService {
         status: 'SUCCEEDED',
         paidAt: new Date(),
         failureCode: null,
-        ...(gw.method ? { method: gw.method } : {}),
+        ...(method ? { method } : {}),
       },
     });
     if (payment.paymentLinkId) {
@@ -341,7 +374,7 @@ export class PaymentEventsService {
         { ...booking, status },
         payment.amountCents,
       );
-      if (applied.confirmed) fx.confirmedBookingId = booking.id;
+      if (applied.confirmed) fx.confirmedBookingIds.push(booking.id);
       const excess = Math.max(0, payment.amountCents - pending);
       if (excess > 0) {
         await this.autoRefund(tx, payment, excess, 'overpayment', fx);
@@ -494,9 +527,9 @@ export class PaymentEventsService {
   }
 
   private async runEffects(fx: Effects): Promise<void> {
-    if (fx.confirmedBookingId) {
+    for (const id of fx.confirmedBookingIds) {
       try {
-        await this.bookingPayments.sendConfirmedEmail(fx.confirmedBookingId);
+        await this.bookingPayments.sendConfirmedEmail(id);
       } catch (error) {
         this.logger.error(`Confirmation email failed: ${describeError(error)}`);
       }

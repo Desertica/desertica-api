@@ -48,6 +48,6 @@ import { TourRefsService } from './tour-refs.service';
     SeatsService,
     FullDaysService,
   ],
-  exports: [AvailabilityService, SeatsService],
+  exports: [AvailabilityService, SeatsService, FullDaysService],
 })
 export class CatalogModule {}

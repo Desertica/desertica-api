@@ -1,3 +1,4 @@
+import { OmitType } from '@nestjs/mapped-types';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
@@ -238,4 +239,22 @@ export class CancellationQuoteQuery {
   @IsOptional()
   @IsEnum({ POLICY: 'POLICY', FULL: 'FULL', NONE: 'NONE' })
   refund?: 'POLICY' | 'FULL' | 'NONE';
+}
+
+export class FullDayHoldDto {
+  @IsUUID() blockId!: string;
+  @IsString() @IsNotEmpty() @MaxLength(200) holdToken!: string;
+}
+
+/** Un full day: los mismos datos de una reserva, con un bloqueo por bloque elegido. */
+export class CreateFullDayBookingDto extends OmitType(CreatePublicBookingDto, [
+  'holdToken',
+] as const) {
+  @IsString() @MaxLength(80) planSlug!: string;
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(6)
+  @ValidateNested({ each: true })
+  @Type(() => FullDayHoldDto)
+  segments!: FullDayHoldDto[];
 }

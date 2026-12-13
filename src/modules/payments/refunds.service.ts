@@ -1,3 +1,4 @@
+import { chargeOf } from './payment-state';
 import { describeError } from '../../common/logger/sanitize';
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
@@ -93,7 +94,10 @@ export class RefundsExecutor {
     const provider = head.payment.provider;
     // `STRIPE` solo puede venir de datos antiguos: sin pasarela, se devuelve a mano.
     if (provider !== 'CULQI') return 'manual';
-    if (!head.payment.providerRef) return 'skipped';
+    // En un full day el cargo es el del pago principal del día.
+    const charge = await chargeOf(this.prisma, head.payment);
+    if (!charge.providerRef) return 'skipped';
+    const chargeRef = charge.providerRef;
     const gateway = this.gateways.get(provider);
 
     try {
@@ -117,7 +121,7 @@ export class RefundsExecutor {
             try {
               result = await gateway.refund({
                 refundId,
-                paymentProviderRef: head.payment.providerRef!,
+                paymentProviderRef: chargeRef,
                 amountCents: head.amountCents,
                 currency: head.payment.currency,
                 reason: head.reason,
@@ -137,7 +141,11 @@ export class RefundsExecutor {
                 // se mira el cargo; si no se puede confirmar, no se reintenta a ciegas.
                 const applied = await this.alreadyApplied(
                   gateway,
-                  head.payment,
+                  {
+                    providerRef: chargeRef,
+                    refundedCents: (await chargeOf(tx, head.payment))
+                      .refundedCents,
+                  },
                   head.amountCents,
                 );
                 if (applied === false) {
@@ -149,7 +157,7 @@ export class RefundsExecutor {
                 if (applied === true) {
                   result = {
                     providerRef: `unconfirmed:${refundId}`,
-                    paymentProviderRef: head.payment.providerRef!,
+                    paymentProviderRef: chargeRef,
                     status: 'SUCCEEDED',
                     amountCents: head.amountCents,
                   };

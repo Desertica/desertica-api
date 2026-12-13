@@ -179,6 +179,7 @@ export class BookingViewService {
     };
     return {
       reference: b.reference,
+      groupId: b.groupId,
       status: b.status,
       tourSlug: b.departure.tourRef.slug,
       startsAt: b.departure.startsAt,

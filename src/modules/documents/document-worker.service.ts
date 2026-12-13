@@ -117,6 +117,8 @@ export class DocumentWorker
         },
         documents: { none: {} },
         refunds: { none: { status: 'PENDING' } },
+        // Los pagos de las otras reservas de un full day van en la boleta del principal.
+        leadPaymentId: null,
       },
       // Los más recientes primero: uno que no se puede emitir (p. ej. ya cubierto por
       // un comprobante manual de toda la reserva) no deja sin turno a los nuevos.

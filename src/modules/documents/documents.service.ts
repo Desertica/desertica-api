@@ -1,3 +1,4 @@
+import { lockBookings } from '../payments/payment-state';
 import { describeError } from '../../common/logger/sanitize';
 import {
   ConflictException,
@@ -145,6 +146,13 @@ export class DocumentsService {
       totalCents: number;
       actorUserId?: string;
       auto?: boolean;
+      /** Full day: una línea por tour (la primera es `booking`); suman `totalCents`. */
+      lines?: {
+        booking: Prisma.BookingGetPayload<{
+          include: { departure: { include: { tourRef: true } } };
+        }>;
+        totalCents: number;
+      }[];
     },
   ): Promise<Doc> {
     const company = await tx.company.findFirst({
@@ -223,25 +231,22 @@ export class DocumentsService {
       include: { series: true },
     });
 
-    const people = p.booking.adults + p.booking.children;
-    const when = limaDate(p.booking.departure.startsAt);
     const prefix = p.paymentKind === 'DEPOSIT' ? 'Anticipo: ' : '';
+    const lines = p.lines ?? [{ booking: p.booking, totalCents: p.totalCents }];
     const emit = this.baseRequest(doc, {
       igvRate,
       issueDate,
       customer: receiverOf(customer),
-      items: [
-        {
-          description:
-            `${prefix}${p.booking.departure.tourRef.title} - ${when} (${people} pax) - ${p.booking.reference}`.slice(
-              0,
-              250,
-            ),
-          quantity: 1,
-          unitPriceCents: p.totalCents,
-          totalCents: p.totalCents,
-        },
-      ],
+      items: lines.map(({ booking, totalCents }) => ({
+        description:
+          `${prefix}${booking.departure.tourRef.title} - ${limaDate(booking.departure.startsAt)} (${booking.adults + booking.children} pax) - ${booking.reference}`.slice(
+            0,
+            250,
+          ),
+        quantity: 1,
+        unitPriceCents: totalCents,
+        totalCents,
+      })),
     });
     await this.enqueue(tx, doc.id, 'SYNC', { emit });
     await this.audit.record(
@@ -322,7 +327,11 @@ export class DocumentsService {
 
   // ----------------------------------------------------------- Emisión
 
-  /** Total cobrado (neto de devoluciones) que todavía no tiene comprobante. */
+  /**
+   * Total cobrado (neto de devoluciones) que todavía no tiene comprobante.
+   * shortcut: la boleta de un full day cuenta entera en la primera reserva y nada en las otras;
+   * repartirla por línea si el staff emite a mano sobre reservas de un full day.
+   */
   private async undocumentedCents(
     tx: Tx,
     booking: { id: string; paidCents: number; refundedCents: number },
@@ -423,17 +432,34 @@ export class DocumentsService {
     if (!(await this.autoIssueEnabled())) return false;
     const head = await this.prisma.payment.findUnique({
       where: { id: paymentId },
-      select: { bookingId: true },
+      select: {
+        bookingId: true,
+        leadPaymentId: true,
+        splits: { select: { bookingId: true } },
+      },
     });
-    if (!head) return false;
+    if (!head || head.leadPaymentId) return false;
     try {
       return await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${head.bookingId} FOR UPDATE`;
+        await lockBookings(tx, [
+          head.bookingId,
+          ...head.splits.map((s) => s.bookingId),
+        ]);
         const payment = await tx.payment.findUniqueOrThrow({
           where: { id: paymentId },
           include: {
             documents: { select: { id: true } },
             refunds: { where: { status: 'PENDING' }, select: { id: true } },
+            // Full day: los pagos de las otras reservas del día van en la misma boleta.
+            splits: {
+              where: { status: { in: ['SUCCEEDED', 'PARTIALLY_REFUNDED'] } },
+              orderBy: { createdAt: 'asc' },
+              include: {
+                booking: {
+                  include: { departure: { include: { tourRef: true } } },
+                },
+              },
+            },
           },
         });
         if (
@@ -448,10 +474,16 @@ export class DocumentsService {
           include: { departure: { include: { tourRef: true } } },
         });
         // Lo que ya cubre un comprobante de toda la reserva no se documenta otra vez.
-        const totalCents = Math.min(
-          payment.amountCents - payment.refundedCents,
-          await this.undocumentedCents(tx, booking),
-        );
+        const lines = [];
+        for (const row of [{ ...payment, booking }, ...payment.splits]) {
+          const cents = Math.min(
+            row.amountCents - row.refundedCents,
+            await this.undocumentedCents(tx, row.booking),
+          );
+          if (cents > 0)
+            lines.push({ booking: row.booking, totalCents: cents });
+        }
+        const totalCents = lines.reduce((sum, l) => sum + l.totalCents, 0);
         if (totalCents <= 0) return false;
         const billing = booking.billing as BillingData;
         await this.createInTx(tx, {
@@ -461,6 +493,7 @@ export class DocumentsService {
           docType: billing.docType ?? 'BOLETA',
           totalCents,
           auto: true,
+          ...(payment.splits.length > 0 ? { lines } : {}),
         });
         return true;
       });
@@ -640,9 +673,11 @@ export class DocumentsService {
     const payment = await tx.payment.findUniqueOrThrow({
       where: { id: refund.paymentId },
     });
+    // En un full day la boleta del día está en el pago principal.
+    const ownPaymentId = payment.leadPaymentId ?? payment.id;
     const docs = await tx.document.findMany({
       where: {
-        bookingId: payment.bookingId,
+        OR: [{ bookingId: payment.bookingId }, { paymentId: ownPaymentId }],
         docType: { in: ['BOLETA', 'FACTURA'] },
         status: { in: ['PENDING', 'ISSUED', 'ACCEPTED'] },
       },
@@ -652,7 +687,8 @@ export class DocumentsService {
     // Primero los comprobantes del propio pago, luego los de toda la reserva.
     docs.sort(
       (a, b) =>
-        Number(b.paymentId === payment.id) - Number(a.paymentId === payment.id),
+        Number(b.paymentId === ownPaymentId) -
+        Number(a.paymentId === ownPaymentId),
     );
     let left = refund.amountCents;
     let first: string | null = null;

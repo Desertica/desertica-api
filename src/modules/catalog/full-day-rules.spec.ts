@@ -2,6 +2,7 @@ import {
   fullDayDiscount,
   fullDayViolation,
   limaMinutes,
+  splitDiscount,
 } from './full-day-rules';
 
 // Lima es UTC-5: 07:30 Lima = 12:30Z.
@@ -143,5 +144,13 @@ describe('full-day rules', () => {
     expect(
       fullDayDiscount(20_000, 1, { discountPercent: 10, minTours: 1 }),
     ).toBe(0);
+  });
+});
+
+describe('splitDiscount', () => {
+  it('splits by price and keeps the exact total', () => {
+    expect(splitDiscount([10000, 20000], 3000)).toEqual([1000, 2000]);
+    expect(splitDiscount([3333, 3333, 3334], 1000)).toEqual([333, 333, 334]);
+    expect(splitDiscount([0, 0], 0)).toEqual([0, 0]);
   });
 });

@@ -331,6 +331,39 @@ paths:
               schema: { $ref: '#/components/schemas/FullDayQuote' }
         '404': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+  /public/full-day-bookings:
+    post:
+      operationId: createFullDayBooking
+      tags: [Public]
+      summary: Reservar un full day (un bloqueo de cupo por tour)
+      description: |
+        Crea una reserva por tour, todas pendientes de pago y unidas en un grupo. Valida las reglas de la
+        plantilla igual que `createFullDayQuote`; cada reserva lleva su parte del descuento y de los traslados.
+        Se paga todo junto con `createBookingCulqiCharge` sobre la primera reserva y se emite una sola boleta
+        con una línea por tour. Después cada reserva sigue su propia política (cambio de fecha, devolución si
+        el tour no sale).
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateFullDayBooking' }
+      responses:
+        '201':
+          description: Reservas creadas pendientes de pago
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FullDayBookingCreated' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '410':
+          description: Un bloqueo de cupo expiró
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422': { $ref: '#/components/responses/Error' }
   /public/holds:
     post:
       operationId: createHold
@@ -448,6 +481,9 @@ paths:
       operationId: createBookingCulqiCharge
       tags: [Public]
       summary: Cobrar con un token de Culqi (USD o PEN)
+      description: |
+        En un full day (`groupId`) cobra en un solo cargo lo pendiente de ese tipo en todas las reservas del día;
+        `action.parameters.amountCents` es el total del cargo.
       security:
         - bookingToken: []
       parameters:
@@ -3264,13 +3300,15 @@ components:
           type: array
           items:
             type: object
-            required: [blockId, departureId, tourSlug, startsAt, quote]
+            required: [blockId, departureId, tourSlug, startsAt, quote, discountCents, transferCents]
             properties:
               blockId: { type: string, format: uuid }
               departureId: { type: string, format: uuid }
               tourSlug: { type: string }
               startsAt: { type: string, format: date-time }
               quote: { $ref: '#/components/schemas/Quote' }
+              discountCents: { type: integer, description: Parte del descuento del día que lleva este tour. }
+              transferCents: { type: integer, description: Traslados `EXTRA` para llegar a este tour. }
         toursCents: { type: integer, description: Suma de los tours antes del descuento. }
         discountCents: { type: integer }
         transferCents: { type: integer, description: Solo traslados `EXTRA`. }
@@ -3332,10 +3370,16 @@ components:
         landingPath: { type: string }
         referrer: { type: string }
     CreatePublicBooking:
+      allOf:
+        - $ref: '#/components/schemas/CreatePublicBookingFields'
+        - type: object
+          required: [holdToken]
+          properties:
+            holdToken: { type: string }
+    CreatePublicBookingFields:
       type: object
-      required: [holdToken, currency, adults, customer, paymentKind, acceptedLegalDocumentIds]
+      required: [currency, adults, customer, paymentKind, acceptedLegalDocumentIds]
       properties:
-        holdToken: { type: string }
         currency: { $ref: '#/components/schemas/Currency' }
         adults: { type: integer, minimum: 1, maximum: 20 }
         children: { type: integer, minimum: 0, maximum: 20, default: 0 }
@@ -3463,6 +3507,10 @@ components:
       required: [reference, status, tourSlug, startsAt, format, currency, totalCents, paidCents, pendingCents, paymentOptions]
       properties:
         reference: { type: string }
+        groupId:
+          type: [string, 'null']
+          format: uuid
+          description: Full day al que pertenece; sus reservas se pagan juntas.
         status: { $ref: '#/components/schemas/BookingStatus' }
         tourSlug: { type: string }
         startsAt: { type: string, format: date-time }
@@ -3529,6 +3577,37 @@ components:
           description: Se envía como `X-Booking-Token` en las llamadas siguientes y por email.
         paymentOptions:
           $ref: '#/components/schemas/PaymentOptions'
+    CreateFullDayBooking:
+      allOf:
+        - $ref: '#/components/schemas/CreatePublicBookingFields'
+        - type: object
+          required: [planSlug, segments]
+          properties:
+            planSlug: { type: string }
+            segments:
+              type: array
+              minItems: 1
+              maxItems: 6
+              items:
+                type: object
+                required: [blockId, holdToken]
+                properties:
+                  blockId: { type: string, format: uuid }
+                  holdToken: { type: string }
+    FullDayBookingCreated:
+      type: object
+      required: [groupId, bookings, accessToken, totalCents, depositCents]
+      properties:
+        groupId: { type: string, format: uuid }
+        bookings:
+          type: array
+          description: Una por tour, en el orden del día.
+          items: { $ref: '#/components/schemas/PublicBooking' }
+        accessToken:
+          type: string
+          description: Token de la primera reserva; con él se paga todo el día. Cada reserva recibe el suyo por email.
+        totalCents: { type: integer }
+        depositCents: { type: [integer, 'null'] }
 
     # ------------------------------------------------------------- Pagos
     CulqiChargeRequest:

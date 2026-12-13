@@ -20,6 +20,7 @@ import { BookingViewService } from './booking-view.service';
 import { PublicAccessService } from './public-access.service';
 import {
   CreateHoldDto,
+  CreateFullDayBookingDto,
   CreatePublicBookingDto,
   RequestAccessDto,
 } from './dto/booking.dto';
@@ -61,6 +62,22 @@ export class PublicBookingsController {
     @Req() req: Request,
   ) {
     const result = await this.creation.createPublic(dto, {
+      ip: req.ip,
+      userAgent,
+      idempotencyKey: key,
+    });
+    return result.body;
+  }
+
+  @Post('full-day-bookings')
+  @Throttle(rateLimit(10, 60_000))
+  async createFullDayBooking(
+    @Body() dto: CreateFullDayBookingDto,
+    @Headers('idempotency-key') key: string | undefined,
+    @Headers('user-agent') userAgent: string | undefined,
+    @Req() req: Request,
+  ) {
+    const result = await this.creation.createFullDay(dto, {
       ip: req.ip,
       userAgent,
       idempotencyKey: key,

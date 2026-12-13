@@ -21,6 +21,7 @@ import {
   fullDayDiscount,
   fullDayViolation,
   limaMinutes,
+  splitDiscount,
 } from './full-day-rules';
 
 const WITH_BLOCKS = {
@@ -310,8 +311,67 @@ export class FullDaysService {
   }
 
   async quote(dto: FullDayQuoteRequestDto, now = new Date()) {
-    const plan = await this.activePlan(dto.planSlug);
-    const departures = await this.prisma.departure.findMany({
+    const { plan, segments } = await this.checked(this.prisma, dto);
+    const quoted = [];
+    for (const s of segments) {
+      const quote = await this.availability.quote(
+        {
+          departureId: s.departureId,
+          adults: dto.adults,
+          children: dto.children,
+          currency: dto.currency,
+        },
+        now,
+      );
+      quoted.push({
+        blockId: s.blockId,
+        departureId: s.departureId,
+        tourSlug: s.departure.tourRef.slug,
+        startsAt: s.departure.startsAt,
+        quote,
+      });
+    }
+    const split = this.split(
+      plan,
+      segments,
+      quoted.map((s) => s.quote.totalCents),
+      dto.currency,
+    );
+    const totalCents =
+      split.toursCents - split.discountCents + split.transferCents;
+    const depositPercent = await this.settings.getNumber('depositPercent');
+    return {
+      currency: dto.currency,
+      segments: quoted.map((s, i) => ({
+        ...s,
+        discountCents: split.discounts[i],
+        transferCents: split.transfers[i],
+      })),
+      toursCents: split.toursCents,
+      discountCents: split.discountCents,
+      transferCents: split.transferCents,
+      totalCents,
+      depositCents: computeDeposit(totalCents, depositPercent),
+    };
+  }
+
+  /**
+   * Plantilla activa y salidas elegidas, en el orden del día, si cumplen las
+   * reglas (422 si no). Solo lee la base: sirve dentro de una transacción.
+   */
+  async checked(
+    db: Prisma.TransactionClient,
+    dto: {
+      planSlug: string;
+      segments: { blockId: string; departureId: string }[];
+    },
+  ) {
+    const plan = await db.fullDayPlan.findUnique({
+      where: { slug: dto.planSlug },
+      include: WITH_BLOCKS,
+    });
+    if (!plan?.active) throw new NotFoundException('Full-day plan not found');
+    const departures = await db.departure.findMany({
       where: { id: { in: dto.segments.map((s) => s.departureId) } },
       include: { tourRef: { select: { slug: true, durationHours: true } } },
     });
@@ -346,55 +406,37 @@ export class FullDaysService {
     );
     if (violation) throw new UnprocessableEntityException(violation);
 
-    const position = new Map(plan.blocks.map((b) => [b.id, b]));
+    const position = new Map(plan.blocks.map((b) => [b.id, b.position]));
     segments.sort(
-      (a, b) =>
-        position.get(a.blockId)!.position - position.get(b.blockId)!.position,
+      (a, b) => position.get(a.blockId)! - position.get(b.blockId)!,
     );
-    const quoted = [];
-    for (const s of segments) {
-      const quote = await this.availability.quote(
-        {
-          departureId: s.departureId,
-          adults: dto.adults,
-          children: dto.children,
-          currency: dto.currency,
-        },
-        now,
-      );
-      quoted.push({
-        blockId: s.blockId,
-        departureId: s.departureId,
-        tourSlug: s.departure.tourRef.slug,
-        startsAt: s.departure.startsAt,
-        quote,
-      });
-    }
+    return { plan, segments };
+  }
 
-    const toursCents = quoted.reduce((sum, s) => sum + s.quote.totalCents, 0);
-    const discountCents = fullDayDiscount(toursCents, quoted.length, plan);
-    // Entre dos tours seguidos se cobran los traslados EXTRA de los bloques que se cruzan.
-    const transferCents = segments
-      .slice(1)
-      .flatMap((s, i) =>
-        between(
-          plan.blocks,
-          position.get(segments[i].blockId)!,
-          position.get(s.blockId)!,
-        ),
-      )
-      .filter((b) => b.transfer === 'EXTRA')
-      .reduce((sum, b) => sum + transferCentsOf(b, dto.currency), 0);
-    const totalCents = toursCents - discountCents + transferCents;
-    const depositPercent = await this.settings.getNumber('depositPercent');
-    return {
-      currency: dto.currency,
-      segments: quoted,
-      toursCents,
-      discountCents,
-      transferCents,
-      totalCents,
-      depositCents: computeDeposit(totalCents, depositPercent),
-    };
+  /** Descuento del día y traslados `EXTRA`, repartidos por tour (en el orden de `segments`). */
+  split(
+    plan: Pick<PlanRow, 'discountPercent' | 'minTours' | 'blocks'>,
+    segments: { blockId: string }[],
+    tourCents: number[],
+    currency: Currency,
+  ) {
+    const block = new Map(plan.blocks.map((b) => [b.id, b]));
+    const toursCents = tourCents.reduce((sum, c) => sum + c, 0);
+    const discountCents = fullDayDiscount(toursCents, segments.length, plan);
+    const discounts = splitDiscount(tourCents, discountCents);
+    // Cada tour lleva los traslados EXTRA de los bloques que se cruzan para llegar a él.
+    const transfers = segments.map((s, i) =>
+      i === 0
+        ? 0
+        : between(
+            plan.blocks,
+            block.get(segments[i - 1].blockId)!,
+            block.get(s.blockId)!,
+          )
+            .filter((b) => b.transfer === 'EXTRA')
+            .reduce((sum, b) => sum + transferCentsOf(b, currency), 0),
+    );
+    const transferCents = transfers.reduce((sum, c) => sum + c, 0);
+    return { toursCents, discountCents, discounts, transfers, transferCents };
   }
 }

@@ -1,3 +1,4 @@
+import { lockBookings } from './payment-state';
 import { describeError } from '../../common/logger/sanitize';
 import {
   BadGatewayException,
@@ -55,6 +56,34 @@ interface StartParams {
   linkToken?: string;
   idempotencyKey?: string;
   culqi?: CulqiInput;
+}
+
+/**
+ * Lo que toca cobrar de un tipo en una reserva. Con `lenient`, lo que no
+ * corresponde da 0 en vez de error (las otras reservas de un full day).
+ */
+function amountOfKind(
+  b: {
+    totalCents: number;
+    paidCents: number;
+    refundedCents: number;
+    depositCents: number | null;
+  },
+  kind: PaymentKind,
+  lenient = false,
+): number {
+  const net = b.paidCents - b.refundedCents;
+  const pending = pendingCents(b.totalCents, b.paidCents, b.refundedCents);
+  if (kind !== 'FULL' && b.depositCents === null) {
+    if (lenient) return kind === 'DEPOSIT' ? pending : 0;
+    throw new UnprocessableEntityException('The booking has no deposit');
+  }
+  if (kind === 'DEPOSIT') return Math.min(b.depositCents! - net, pending);
+  if (kind === 'BALANCE' && net < b.depositCents!) {
+    if (lenient) return 0;
+    throw new ConflictException('The deposit has not been paid yet');
+  }
+  return pending;
 }
 
 /**
@@ -157,7 +186,20 @@ export class PaymentsService {
       bookingId = link.bookingId;
       kind = link.kind;
     }
-    await tx.$queryRaw`SELECT "id" FROM "Booking" WHERE "id" = ${bookingId} FOR UPDATE`;
+    // Un full day se cobra entero (no desde un enlace, que es de una reserva):
+    // se bloquean todas sus reservas en orden fijo.
+    const head = await tx.booking.findUniqueOrThrow({
+      where: { id: bookingId },
+      select: { groupId: true },
+    });
+    const group =
+      head.groupId && !link
+        ? await tx.booking.findMany({
+            where: { groupId: head.groupId, id: { not: bookingId } },
+            select: { id: true },
+          })
+        : [];
+    await lockBookings(tx, [bookingId!, ...group.map((g) => g.id)]);
     const booking = await tx.booking.findUniqueOrThrow({
       where: { id: bookingId },
     });
@@ -182,35 +224,36 @@ export class PaymentsService {
       );
     }
 
-    const net = booking.paidCents - booking.refundedCents;
-    const pending = pendingCents(
-      booking.totalCents,
-      booking.paidCents,
-      booking.refundedCents,
-    );
     let amountCents: number;
     if (link) {
-      amountCents = Math.min(link.amountCents, pending);
+      amountCents = Math.min(
+        link.amountCents,
+        pendingCents(
+          booking.totalCents,
+          booking.paidCents,
+          booking.refundedCents,
+        ),
+      );
       if (amountCents <= 0)
         throw new GoneException('Nothing is pending anymore');
     } else {
-      if (kind !== 'FULL' && booking.depositCents === null) {
-        throw new UnprocessableEntityException('The booking has no deposit');
-      }
-      if (kind === 'DEPOSIT') {
-        amountCents = Math.min(booking.depositCents! - net, pending);
-      } else if (kind === 'BALANCE') {
-        if (net < booking.depositCents!) {
-          throw new ConflictException('The deposit has not been paid yet');
-        }
-        amountCents = pending;
-      } else {
-        amountCents = pending;
-      }
+      amountCents = amountOfKind(booking, kind!);
       if (amountCents <= 0) {
         throw new ConflictException('There is nothing pending of that kind');
       }
     }
+    // Las otras reservas del día que tienen algo de ese tipo por pagar.
+    const others = (
+      await tx.booking.findMany({
+        where: {
+          id: { in: group.map((g) => g.id) },
+          status: { in: ['PENDING_PAYMENT', 'CONFIRMED'] },
+        },
+        orderBy: { createdAt: 'asc' },
+      })
+    )
+      .map((b) => ({ booking: b, amountCents: amountOfKind(b, kind!, true) }))
+      .filter((o) => o.amountCents > 0);
 
     // Continuar un cobro de Culqi que esperaba 3DS.
     if (params.culqi?.paymentId) {
@@ -247,7 +290,7 @@ export class PaymentsService {
     // después de abrir otro cobro, ni deja el enlace ni el cupo retenidos.
     const stale = await tx.payment.updateMany({
       where: {
-        bookingId: booking.id,
+        bookingId: { in: [booking.id, ...group.map((g) => g.id)] },
         status: 'REQUIRES_ACTION',
       },
       data: { status: 'CANCELLED', failureCode: 'superseded' },
@@ -289,6 +332,36 @@ export class PaymentsService {
         paymentLinkId: link?.id ?? null,
       },
     });
+    for (const o of others) {
+      const split = await tx.payment.create({
+        data: {
+          bookingId: o.booking.id,
+          provider: params.provider,
+          method: 'CARD',
+          kind: kind!,
+          status: 'PENDING',
+          currency: o.booking.currency,
+          amountCents: o.amountCents,
+          leadPaymentId: payment.id,
+        },
+      });
+      await this.audit.record(
+        {
+          action: 'payment.start',
+          entity: 'Payment',
+          entityId: split.id,
+          after: {
+            bookingId: o.booking.id,
+            provider: params.provider,
+            kind,
+            amountCents: o.amountCents,
+            currency: o.booking.currency,
+            leadPaymentId: payment.id,
+          },
+        },
+        tx,
+      );
+    }
     await this.audit.record(
       {
         action: 'payment.start',
@@ -317,8 +390,15 @@ export class PaymentsService {
     const gateway = this.gateways.get(params.provider);
     const payment = await this.prisma.payment.findUniqueOrThrow({
       where: { id: paymentId },
-      include: { booking: { select: { reference: true } } },
+      include: {
+        booking: { select: { reference: true } },
+        splits: { select: { amountCents: true } },
+      },
     });
+    // Full day: un solo cargo por lo de todas las reservas del día.
+    const chargeCents =
+      payment.amountCents +
+      payment.splits.reduce((sum, s) => sum + s.amountCents, 0);
     const description = `Desertica ${payment.booking.reference}`;
 
     const culqi = params.culqi!;
@@ -338,7 +418,7 @@ export class PaymentsService {
         gw = await gateway.createPayment({
           paymentId,
           bookingReference: payment.booking.reference,
-          amountCents: payment.amountCents,
+          amountCents: chargeCents,
           currency: payment.currency,
           description,
           token: culqi.token,
@@ -356,7 +436,7 @@ export class PaymentsService {
             payment: {
               providerRef: '',
               status: 'FAILED',
-              amountCents: payment.amountCents,
+              amountCents: chargeCents,
               currency: payment.currency,
               failureCode: error.code ?? 'card_declined',
               metadata: { paymentId },
@@ -397,7 +477,7 @@ export class PaymentsService {
         ? {
             type: 'THREE_DS' as const,
             parameters: {
-              amountCents: after.amountCents,
+              amountCents: chargeCents,
               currency: after.currency,
               email: culqi.email,
             },
@@ -447,10 +527,14 @@ export class PaymentsService {
     await this.prisma.payment
       .updateMany({
         where: {
-          id: paymentId,
-          OR: [
-            { status: 'PENDING', providerRef: null },
-            { status: 'REQUIRES_ACTION' },
+          AND: [
+            { OR: [{ id: paymentId }, { leadPaymentId: paymentId }] },
+            {
+              OR: [
+                { status: 'PENDING', providerRef: null },
+                { status: 'REQUIRES_ACTION' },
+              ],
+            },
           ],
         },
         data: {

@@ -410,6 +410,7 @@ model FullDayPlan {
   discountPercent Int            @default(10)
   minTours        Int            @default(2)
   blocks          FullDayBlock[]
+  groups          BookingGroup[]
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
 }
@@ -492,6 +493,9 @@ model Booking {
   attribution          Json?
   /// Identificador anónimo del visitante (el del consentimiento de cookies), para eventos desde el servidor.
   anonymousId          String?
+  /// Full day: las reservas del mismo día se pagan con un solo cobro y una boleta.
+  groupId              String?
+  group                BookingGroup?        @relation(fields: [groupId], references: [id])
   createdByUserId      String?
   cancelledAt          DateTime?
   cancelReason         String?
@@ -507,6 +511,7 @@ model Booking {
   updatedAt            DateTime             @updatedAt
 
   @@index([departureId, status])
+  @@index([groupId])
   @@index([customerId])
   @@index([status, createdAt])
 }
@@ -565,6 +570,10 @@ model Payment {
   /// Enlace de pago desde el que se inició el cobro (se marca usado al confirmarse).
   paymentLinkId    String?
   paymentLink      PaymentLink?    @relation(fields: [paymentLinkId], references: [id])
+  /// Full day: cada reserva tiene su pago, pero el cargo en la pasarela es el del pago principal.
+  leadPaymentId    String?
+  leadPayment      Payment?        @relation("PaymentSplit", fields: [leadPaymentId], references: [id])
+  splits           Payment[]       @relation("PaymentSplit")
   paidAt           DateTime?
   refunds          Refund[]
   disputes         Dispute[]
@@ -574,6 +583,7 @@ model Payment {
 
   @@unique([provider, providerRef])
   @@index([bookingId])
+  @@index([leadPaymentId])
   @@index([paymentLinkId])
   @@index([status, createdAt])
 }
@@ -950,4 +960,16 @@ model BlockedIdentity {
   createdAt DateTime    @default(now())
 
   @@unique([kind, value])
+}
+
+/// Un full day reservado: une las reservas de cada tour del día.
+model BookingGroup {
+  id            String      @id @default(uuid())
+  planId        String
+  plan          FullDayPlan @relation(fields: [planId], references: [id])
+  currency      Currency
+  discountCents Int
+  transferCents Int
+  bookings      Booking[]
+  createdAt     DateTime    @default(now())
 }
